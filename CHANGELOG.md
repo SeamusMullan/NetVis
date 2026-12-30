@@ -15,6 +15,14 @@ This file starts at the relicensing; earlier history is in the git tags and GitH
   Ctrl+I and Ctrl+U (Cmd on macOS) for attributes, weights and names. The names were
   shown before and are now off by default. The layout measures the real text, the SVG
   export writes the same lines, and `--screenshot --show` picks them for a capture.
+- **Inputs, outputs and shapes are on the graph.** The model's inputs and outputs are
+  boxes now, edges have arrowheads, and each edge shows its tensor shape
+  (`1×64×56×56`), as in Netron. A shape that is unknown, too long or would cover another
+  label is left out; the edge tooltip still has it. Search and the Inputs list of a node
+  jump to these boxes. The SVG export draws all three.
+- **Long edges are tidier.** An edge that passes several layers follows the gap kept for
+  it between the boxes as one smooth curve; before, it was a single curve that could cut
+  through them. This applies to all three edge styles.
 - **Light theme:** the tabs of an unfocused panel had dark text on dark blue.
 - **Docs: comment policy replaces the generated doc pass.** A doc-comment sweep
   had added 10,359 Doxygen lines to a tree that already documented itself in

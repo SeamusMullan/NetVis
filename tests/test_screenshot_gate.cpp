@@ -128,7 +128,7 @@ TEST_CASE("screenshot gate: an ONNX fixture loads to Ready with the cache off") 
   CHECK_FALSE(s.layout()->from_cache);
   CHECK_FALSE(s.layout()->boxes.empty());
   CHECK(s.stage() == LoadStage::Ready);
-  CHECK(display_nodes_placed(*s.layout()) == 38);
+  CHECK(display_nodes_placed(*s.layout()) == 40);  // 38 operators, one input, one output
   CHECK(jobs.idle());
 }
 
@@ -139,19 +139,19 @@ TEST_CASE("screenshot gate: collapse_all / expand_all make the pool busy, then s
   s.set_layout_cache_enabled(false);
   s.open_async(kBlocks);
   REQUIRE(drive(s, jobs, true) == CaptureGate::Ready);
-  REQUIRE(display_nodes_placed(*s.layout()) == 38);
+  REQUIRE(display_nodes_placed(*s.layout()) == 40);
 
   s.collapse_all();
   CHECK_FALSE(jobs.idle());  // a re-layout is queued: the gate must say Wait
   CHECK(capture_gate(gate_inputs(s, jobs, true)) == CaptureGate::Wait);
   REQUIRE(drive(s, jobs, true) == CaptureGate::Ready);
-  CHECK(display_nodes_placed(*s.layout()) == 3);  // stem + one "layers x12" block + head
+  CHECK(display_nodes_placed(*s.layout()) == 5);  // input, stem, one "layers x12" block, head, output
   CHECK(s.stage() == LoadStage::Ready);
 
   s.expand_all();
   CHECK_FALSE(jobs.idle());
   REQUIRE(drive(s, jobs, true) == CaptureGate::Ready);
-  CHECK(display_nodes_placed(*s.layout()) == 38);
+  CHECK(display_nodes_placed(*s.layout()) == 40);  // 38 operators, one input, one output
 }
 
 TEST_CASE("screenshot gate: a missing file is LoadFailed with a message") {

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "imgui.h"
@@ -50,6 +51,7 @@ OpCategory category_for_display(ModelSession& s, uint32_t display_id) {
     }
     return OpCategory::Other;
   }
+  if (dn.is_io()) return OpCategory::IO;
   if (dn.ir_node < nodes.size())
     return plugin::resolve_category(*m, m->graphs[gi], nodes[dn.ir_node]);
   return OpCategory::Other;
@@ -65,9 +67,37 @@ void ir_nodes_for_display(ModelSession& s, int32_t display_id,
     const auto& groups = s.collapse().groups();
     if (dn.group_index < groups.size())
       out = groups[dn.group_index].member_nodes;
-  } else {
+  } else if (dn.is_leaf()) {
     out.push_back(dn.ir_node);
   }
+}
+
+// What the graph input and output boxes connect to, as sorted (display id, IR node)
+// pairs from one pass over the graph. The adjacency knows operators only, so the
+// neighbourhood mask reaches these boxes through the operators next to them.
+std::vector<std::pair<uint32_t, uint32_t>> io_links(ModelSession& s) {
+  std::vector<std::pair<uint32_t, uint32_t>> out;
+  const ir::Model* m = s.model();
+  if (m == nullptr || s.current_graph() >= m->graphs.size()) return out;
+  const ir::Graph& g = m->graphs[s.current_graph()];
+  const auto& disp = s.collapse().display_nodes();
+  std::vector<uint32_t> input_box(g.values.size(), UINT32_MAX);
+  for (uint32_t i = 0; i < disp.size(); ++i) {
+    if (!disp[i].is_io() || disp[i].io_value >= g.values.size()) continue;
+    const int32_t producer = g.values[disp[i].io_value].producer;
+    if (!disp[i].io_output) input_box[disp[i].io_value] = i;
+    else if (producer >= 0) out.emplace_back(i, static_cast<uint32_t>(producer));
+  }
+  for (uint32_t n = 0; n < g.nodes.size(); ++n) {
+    const ir::Range& r = g.nodes[n].inputs;  // size_t index: see opening_anchor()
+    const size_t end = std::min(size_t{r.begin} + r.count, g.edge_refs.size());
+    for (size_t k = r.begin; k < end; ++k) {
+      const uint32_t v = g.edge_refs[k];
+      if (v < input_box.size() && input_box[v] != UINT32_MAX) out.emplace_back(input_box[v], n);
+    }
+  }
+  std::sort(out.begin(), out.end());
+  return out;
 }
 
 }  // namespace
@@ -153,8 +183,17 @@ void ensure_nav(App& app) {
   if (neigh_active && nav.adj) {
     const uint32_t node_count = nav.adj->node_count();
     std::vector<uint8_t> in_neigh(node_count, 0);
+    const std::vector<std::pair<uint32_t, uint32_t>> links = io_links(s);
+    auto nodes_or_neighbours = [&](int32_t id, std::vector<uint32_t>& out) {
+      ir_nodes_for_display(s, id, out);
+      if (!disp[static_cast<size_t>(id)].is_io()) return;
+      const uint32_t box = static_cast<uint32_t>(id);
+      for (auto it = std::lower_bound(links.begin(), links.end(), std::make_pair(box, 0u));
+           it != links.end() && it->first == box; ++it)
+        out.push_back(it->second);
+    };
     std::vector<uint32_t> starts;
-    ir_nodes_for_display(s, selection, starts);
+    nodes_or_neighbours(selection, starts);
     for (uint32_t start : starts) {
       if (start < node_count) in_neigh[start] = 1;
       if (nav.follow_preds) {
@@ -170,8 +209,8 @@ void ensure_nav(App& app) {
     // IR node it stands for is in_neigh.
     std::vector<uint32_t> members;
     for (size_t i = 0; i < n; ++i) {
-      ir_nodes_for_display(s, static_cast<int32_t>(i), members);
-      bool inside = false;
+      nodes_or_neighbours(static_cast<int32_t>(i), members);
+      bool inside = static_cast<int32_t>(i) == selection;
       for (uint32_t nd : members) {
         if (nd < node_count && in_neigh[nd]) {
           inside = true;
@@ -304,16 +343,18 @@ void draw_nav_controls(App& app) {
 
 // --- Jump-to helpers ---------------------------------------------------------
 
-void nav_jump_to_ir_node(App& app, uint32_t ir_node) {
-  ModelSession& s = app.session();
-  int32_t disp = panel_detail::display_index_for_node(s.collapse(), ir_node);
+static void jump_to_display(App& app, int32_t disp) {
   if (disp < 0) return;
   app.view().selected_display = disp;
   panel_detail::BoxCenter c =
-      panel_detail::box_center_for_display(s.layout(), disp);
+      panel_detail::box_center_for_display(app.session().layout(), disp);
   ImGuiViewport* vp = ImGui::GetMainViewport();
   animate_camera_to(app.view(), ImVec2(c.x, c.y), vp->WorkSize,
                     app.view().cam.zoom);
+}
+
+void nav_jump_to_ir_node(App& app, uint32_t ir_node) {
+  jump_to_display(app, panel_detail::display_index_for_node(app.session().collapse(), ir_node));
 }
 
 void nav_jump_to_value_producer(App& app, uint32_t value_index) {
@@ -325,7 +366,11 @@ void nav_jump_to_value_producer(App& app, uint32_t value_index) {
   const ir::Graph& g = m->graphs[gi];
   if (value_index >= g.values.size()) return;
   int32_t producer = g.values[value_index].producer;
-  if (producer < 0) return;  // graph input / initializer: no node to fly to.
+  if (producer < 0) {
+    // A graph input has a box of its own; an initializer has nowhere to fly to.
+    jump_to_display(app, panel_detail::display_index_for_io(s.collapse(), value_index));
+    return;
+  }
   nav_jump_to_ir_node(app, static_cast<uint32_t>(producer));
 }
 
@@ -563,7 +608,7 @@ void draw_bookmarks_panel(App& app) {
       const auto& disp = s.collapse().display_nodes();
       if (static_cast<size_t>(vs.selected_display) < disp.size()) {
         const DisplayNode& dn = disp[static_cast<size_t>(vs.selected_display)];
-        if (!dn.is_group) b.ir_node = static_cast<int32_t>(dn.ir_node);
+        if (dn.is_leaf()) b.ir_node = static_cast<int32_t>(dn.ir_node);
       }
     }
     nav.bookmarks.push_back(std::move(b));

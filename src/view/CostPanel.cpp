@@ -66,7 +66,7 @@ void ir_nodes_for_display(ModelSession& s, int32_t display_id,
     const auto& groups = s.collapse().groups();
     if (dn.group_index < groups.size())
       out = groups[dn.group_index].member_nodes;
-  } else {
+  } else if (dn.is_leaf()) {
     out.push_back(dn.ir_node);
   }
 }

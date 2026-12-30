@@ -28,6 +28,9 @@ inline constexpr float kNodePadX = 8.0f;       // left and right of every line
 inline constexpr float kNodeBodyPadY = 4.0f;   // above the first and below the last row
 inline constexpr float kNodeRowGap = 6.0f;     // between a row's name and its value
 
+inline constexpr float kArrowLen = 7.0f;       // edge arrowhead, tip to base
+inline constexpr float kEdgeLabelPx = 11.0f;   // tensor shapes on the edges
+
 /// Rows per node before the rest become one "+N more" row; bounds the box height.
 inline constexpr size_t kMaxNodeRows = 8;
 
@@ -90,6 +93,10 @@ std::string_view op_input_name(std::string_view op_type, uint32_t slot);
 
 /// "64×3×7×7"; "?" for a dynamic dimension and "scalar" for no dimensions.
 std::string dims_string(const SmallVec<int64_t, 6>& shape);
+
+/// The shape text for an edge that carries `v`, written into `buf`. Empty when the shape
+/// is unknown or too long to sit on an edge. No allocation: the canvas calls it per frame.
+std::string_view edge_label(const ir::ValueInfo& v, char (&buf)[48]);
 
 /// A one-line form of an attribute value, cut to `max_chars` with an ellipsis.
 std::string attr_value_string(const ir::Model& model, const ir::AttrValue& v,

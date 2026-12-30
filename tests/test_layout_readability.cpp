@@ -13,6 +13,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -21,6 +22,7 @@
 #include "engine/Layout.h"
 #include "engine/LayoutEngine.h"
 #include "ir/IR.h"
+#include "layout_test_util.h"
 
 using namespace netvis;
 
@@ -121,11 +123,7 @@ TEST_CASE("duplication collapses the long constant fan-out") {
   // gap = node height (40) + rank_sep (60) = 100; allow a few layers of slack.
   REQUIRE(!r.edges.empty());
   float max_span = 0.0f;
-  for (const EdgeCurve& e : r.edges) {
-    float s = e.p3.y - e.p0.y;
-    if (s < 0) s = -s;
-    if (s > max_span) max_span = s;
-  }
+  for (float s : edge_spans(r)) max_span = std::max(max_span, s);
   CHECK(max_span < 100.0f * 3.0f);
 }
 
@@ -198,18 +196,14 @@ TEST_CASE("long-span edge from a NON-source inserts dummy waypoints") {
   for (const NodeBox& b : r.boxes)
     CHECK(b.display_id < collapse.display_nodes().size());
 
-  // The long n1->n7 edge must be present and its control points bent by dummies:
-  // for a routed-through-dummies edge, p1.x/p2.x are pulled to waypoint centers,
-  // so at least one differs from the straight p0.x/p3.x it would otherwise take.
+  // The long n1->n7 edge must leave the straight line between its ends: it goes round
+  // the chain n2..n6, through the waypoints, as several pieces.
   bool found_bent_long_edge = false;
-  for (const EdgeCurve& e : r.edges) {
-    float span = e.p3.y - e.p0.y;
-    if (span < 0) span = -span;
-    if (span > 100.0f * 2.0f) {  // spans more than ~2 layers => had dummies
-      if (e.p1.x != doctest::Approx(e.p0.x).epsilon(0.001) ||
-          e.p2.x != doctest::Approx(e.p3.x).epsilon(0.001))
-        found_bent_long_edge = true;
-    }
+  for (size_t i = 0; i < r.edges.size(); ++i) {
+    if ((r.edges[i].piece & kEdgeLast) != 0) continue;  // a one-piece edge, or the end
+    if ((r.edges[i].piece & kEdgeFirst) != 0 &&
+        std::abs(r.edges[i].p3.x - r.edges[i].p0.x) > 1.0f)
+      found_bent_long_edge = true;
   }
   CHECK(found_bent_long_edge);
 
@@ -346,11 +340,7 @@ TEST_CASE("#153 a constant CONE sinks to the layer above its consumer") {
 
   // And the user-visible consequence: no edge sprays across the canvas.
   float max_span = 0.0f;
-  for (const EdgeCurve& e : r.edges) {
-    float s = e.p3.y - e.p0.y;
-    if (s < 0) s = -s;
-    max_span = std::max(max_span, s);
-  }
+  for (float s : edge_spans(r)) max_span = std::max(max_span, s);
   // One layer gap = node height (40) + rank_sep (60) = 100. Before the fix the
   // cone-tail edge alone spanned ~13 of those.
   CHECK(max_span < 100.0f * 3.0f);

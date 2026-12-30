@@ -30,6 +30,7 @@
 #include "engine/LayoutEngine.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -135,6 +136,72 @@ struct DEdge {
   uint32_t value_index = UINT32_MAX;
 };
 
+// Drop the waypoints that a straight line passes within `tol` of. The waypoints of one
+// edge wander by a few units per layer, which drawn as-is looks like a shaky hand.
+// Greedy and linear: from the last kept point, `lo..hi` is the range of slopes that
+// still passes every waypoint seen since, and a point outside it starts a new line.
+void simplify_route(const std::vector<Vec2>& pts, float tol, std::vector<Vec2>& out) {
+  out.clear();
+  out.push_back(pts.front());
+  if (pts.size() > 2) {
+    size_t anchor = 0;
+    float lo = std::numeric_limits<float>::lowest(), hi = std::numeric_limits<float>::max();
+    for (size_t i = 1; i < pts.size(); ++i) {
+      float dy = std::max(pts[i].y - pts[anchor].y, 1e-3f);
+      const float slope = (pts[i].x - pts[anchor].x) / dy;
+      if (i > anchor + 1 && (slope < lo || slope > hi)) {
+        anchor = i - 1;
+        out.push_back(pts[anchor]);
+        dy = std::max(pts[i].y - pts[anchor].y, 1e-3f);
+        lo = std::numeric_limits<float>::lowest();
+        hi = std::numeric_limits<float>::max();
+      }
+      lo = std::max(lo, (pts[i].x - tol - pts[anchor].x) / dy);
+      hi = std::min(hi, (pts[i].x + tol - pts[anchor].x) / dy);
+    }
+    // An edge leaves and enters vertically, so one curve over a long slanted run bulges
+    // away from the line just checked. Bend next to the boxes instead.
+    const bool slanted = std::abs(pts.back().x - pts.front().x) > 2.0f * tol;
+    if (pts.size() > 3 && (out.size() > 1 || slanted)) {
+      if (out.size() == 1 || out[1].y > pts[1].y) out.insert(out.begin() + 1, pts[1]);
+      if (out.back().y < pts[pts.size() - 2].y) out.push_back(pts[pts.size() - 2]);
+    }
+  }
+  out.push_back(pts.back());
+}
+
+// Append `pts` (top to bottom) as cubic pieces that copy `proto`. x is a monotone cubic
+// function of y, so the curve joins smoothly and never swings out past a waypoint.
+void append_smooth_curve(const std::vector<Vec2>& pts, const EdgeCurve& proto,
+                         std::vector<EdgeCurve>& out) {
+  const size_t n = pts.size() - 1;  // pieces
+  auto slope = [&](size_t i) {      // dx/dy of piece i
+    const float dy = pts[i + 1].y - pts[i].y;
+    return dy > 1e-3f ? (pts[i + 1].x - pts[i].x) / dy : 0.0f;
+  };
+  // dx/dy at point i: vertical at both boxes and where the edge turns back, else the
+  // harmonic mean, which is the largest-safe choice that keeps x monotone.
+  auto tangent = [&](size_t i) {
+    if (i == 0 || i == n) return 0.0f;
+    const float a = slope(i - 1), b = slope(i);
+    return a * b <= 0.0f ? 0.0f : 2.0f * a * b / (a + b);
+  };
+  for (size_t i = 0; i < n; ++i) {
+    const float h = pts[i + 1].y - pts[i].y;
+    // A handle at a box is longer, for the usual S shape of a short edge.
+    const float h0 = h * (i == 0 ? 0.5f : 1.0f / 3.0f);
+    const float h1 = h * (i + 1 == n ? 0.5f : 1.0f / 3.0f);
+    EdgeCurve c = proto;
+    c.p0 = pts[i];
+    c.p1 = Vec2{pts[i].x + tangent(i) * h0, pts[i].y + h0};
+    c.p2 = Vec2{pts[i + 1].x - tangent(i + 1) * h1, pts[i + 1].y - h1};
+    c.p3 = pts[i + 1];
+    c.piece = static_cast<uint8_t>((i == 0 ? kEdgeFirst : 0) | (i + 1 == n ? kEdgeLast : 0) |
+                                   (i == n / 2 ? kEdgeLabel : 0));
+    out.push_back(c);
+  }
+}
+
 }  // namespace
 
 // See LayoutEngine.h: the single definition of "constant/initializer source",
@@ -207,6 +274,21 @@ LayoutResult compute_layout(const ir::Model& model, uint32_t graph_index,
     }
   }
 
+  // Graph inputs and outputs have a box but no IR node: map input values to theirs.
+  std::vector<uint32_t> input_disp;
+  for (uint32_t di = 0; di < V; ++di) {
+    if (!disp[di].is_io() || disp[di].io_output || disp[di].io_value >= g.values.size())
+      continue;
+    if (input_disp.empty()) input_disp.assign(g.values.size(), UINT32_MAX);
+    input_disp[disp[di].io_value] = di;
+  }
+  // The box a value comes from, or UINT32_MAX.
+  auto source_of = [&](uint32_t vidx) {
+    const int32_t p = g.values[vidx].producer;
+    if (p >= 0) return static_cast<size_t>(p) < nIR ? ir_to_disp[static_cast<size_t>(p)] : UINT32_MAX;
+    return input_disp.empty() ? UINT32_MAX : input_disp[vidx];
+  };
+
   // -- 1) Build DAG over display nodes. Edge A->B when an IR node mapped to A
   // produces a value consumed by an IR node mapped to B (A != B). Dedup edges.
   std::vector<DEdge> edges;
@@ -229,13 +311,18 @@ LayoutResult compute_layout(const ir::Model& model, uint32_t graph_index,
       for (uint32_t k = b; k < e && k < g.edge_refs.size(); ++k) {
         uint32_t vidx = g.edge_refs[k];
         if (vidx >= g.values.size()) continue;
-        int32_t p = g.values[vidx].producer;
-        if (p < 0 || static_cast<size_t>(p) >= nIR) continue;
-        uint32_t producer = ir_to_disp[static_cast<uint32_t>(p)];
+        const uint32_t producer = source_of(vidx);
         if (producer == UINT32_MAX || producer == consumer) continue;
         uint64_t key = (static_cast<uint64_t>(producer) << 32) | consumer;
         refs.push_back({key, vidx});
       }
+    }
+    for (uint32_t di = 0; di < V; ++di) {
+      const DisplayNode& d = disp[di];
+      if (!d.is_io() || !d.io_output || d.io_value >= g.values.size()) continue;
+      const uint32_t producer = source_of(d.io_value);
+      if (producer != UINT32_MAX)
+        refs.push_back({(static_cast<uint64_t>(producer) << 32) | di, d.io_value});
     }
     std::sort(refs.begin(), refs.end());
     edges.reserve(refs.size());
@@ -469,6 +556,7 @@ LayoutResult compute_layout(const ir::Model& model, uint32_t graph_index,
     });
     for (uint32_t s = 0; s < V; ++s) {
       if (indeg[s] != 0 || disp[s].is_group) continue;  // real sources only
+      if (disp[s].is_io()) continue;  // a model input is one thing: never copy it
       const CsrSpanMut outs = out_routes.slice(s);
       if (outs.size() < 2 || outs.size() > kMaxDuplicate) continue;
       std::sort(outs.begin(), outs.end(), [&](uint32_t a, uint32_t b) {
@@ -821,38 +909,28 @@ LayoutResult compute_layout(const ir::Model& model, uint32_t graph_index,
     out.boxes.push_back(b);
   }
 
-  // -- 6) Edge routing as cubic beziers through any dummy waypoints. p0 at the
-  // source's bottom-center, p3 at the consumer's top-center. With dummies the
-  // control points are pulled toward the first/last waypoint x so the edge bends
-  // around intervening layers instead of cutting straight through them. Reversed
-  // edges keep their ORIGINAL display-space from/to (visual direction) + flag.
-  auto bottom_center = [&](uint32_t v) {
-    return Vec2{npos[v].x + nsize[v].x * 0.5f, npos[v].y + nsize[v].y};
-  };
-  auto top_center = [&](uint32_t v) {
-    return Vec2{npos[v].x + nsize[v].x * 0.5f, npos[v].y};
-  };
+  // -- 6) Edge routing. An edge starts at the source's bottom centre and ends at the
+  // consumer's top centre, both vertically. A long edge follows its dummy waypoints,
+  // because those are the gaps the ordering pass reserved for it between the boxes.
+  // Reversed edges keep their ORIGINAL display-space from/to (visual direction) + flag.
+  auto center_x = [&](uint32_t v) { return npos[v].x + nsize[v].x * 0.5f; };
+  std::vector<Vec2> pts, kept;  // scratch, reused across edges
   out.edges.reserve(routes.size());
   for (const RouteEdge& r : routes) {
+    pts.clear();
+    pts.push_back(Vec2{center_x(r.u), npos[r.u].y + nsize[r.u].y});
+    for (uint32_t d : r.chain) pts.push_back(Vec2{center_x(d), npos[d].y + nsize[d].y * 0.5f});
+    pts.push_back(Vec2{center_x(r.v), npos[r.v].y});
+    // Half a gap minus a margin: a line this close to the waypoint still clears the
+    // boxes on either side of it.
+    simplify_route(pts, params.node_sep * 0.4f, kept);
+
     EdgeCurve c;
     c.from_display_id = r.from_disp;
     c.to_display_id = r.to_disp;
     c.reversed = r.reversed;
     c.value_index = r.value_index;  // #18: representative IR value on this edge
-    c.p0 = bottom_center(r.u);
-    c.p3 = top_center(r.v);
-    float dy = (c.p3.y - c.p0.y) * 0.5f;
-    if (r.chain.empty()) {
-      c.p1 = Vec2{c.p0.x, c.p0.y + dy};
-      c.p2 = Vec2{c.p3.x, c.p3.y - dy};
-    } else {
-      // Bend toward the first/last dummy waypoint centers.
-      float fx = npos[r.chain.front()].x + nsize[r.chain.front()].x * 0.5f;
-      float lx = npos[r.chain.back()].x + nsize[r.chain.back()].x * 0.5f;
-      c.p1 = Vec2{fx, c.p0.y + dy};
-      c.p2 = Vec2{lx, c.p3.y - dy};
-    }
-    out.edges.push_back(c);
+    append_smooth_curve(kept, c, out.edges);
   }
 
   // -- Bounds (over emitted boxes only).
@@ -882,14 +960,8 @@ Vec2 opening_anchor(const ir::Graph& g, const CollapseTree& collapse,
                     const LayoutResult& layout) {
   if (layout.boxes.empty()) return Vec2{};
 
-  // Older ONNX files list every weight as a graph input too. Those are not what a
-  // reader calls the input, so a value that is also an initializer does not count.
-  std::unordered_set<uint32_t> weights;
-  weights.reserve(g.initializers.size());
-  for (const ir::TensorRef& t : g.initializers) weights.insert(t.name.id);
   std::vector<uint8_t> is_input(g.values.size(), 0);
-  for (uint32_t v : g.graph_inputs)
-    if (v < g.values.size() && weights.count(g.values[v].name.id) == 0) is_input[v] = 1;
+  for (uint32_t v : true_graph_inputs(g)) is_input[v] = 1;
 
   auto fed_by_input = [&](uint32_t ni) {
     if (ni >= g.nodes.size()) return false;
@@ -905,10 +977,16 @@ Vec2 opening_anchor(const ir::Graph& g, const CollapseTree& collapse,
   };
   const std::vector<DisplayNode>& disp = collapse.display_nodes();
   const std::vector<CollapseGroup>& groups = collapse.groups();
+  // With the inputs drawn as boxes, those are the anchor; otherwise what they feed.
+  const bool drawn = std::any_of(disp.begin(), disp.end(), [](const DisplayNode& d) {
+    return d.is_io() && !d.io_output;
+  });
   std::vector<uint8_t> entry(disp.size(), 0);
   for (size_t i = 0; i < disp.size(); ++i) {
     const DisplayNode& d = disp[i];
-    if (!d.is_group) {
+    if (drawn || d.is_io()) {
+      entry[i] = d.is_io() && !d.io_output ? 1 : 0;
+    } else if (!d.is_group) {
       entry[i] = fed_by_input(d.ir_node) ? 1 : 0;
     } else if (d.group_index < groups.size()) {
       const auto& m = groups[d.group_index].member_nodes;

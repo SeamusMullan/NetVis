@@ -48,6 +48,13 @@ the last session or loaded from a view file is kept instead. Until you move the 
 follows a window resize. Each subgraph keeps its own camera, so going back returns you to
 where you were.
 
+## Edges
+
+The model's inputs and outputs are boxes of their own. An arrowhead shows where the data
+goes, and from 50% zoom each edge shows the shape of its tensor, with `?` for a dynamic
+dimension. A shape that is unknown, longer than 20 characters or would cover another label
+is left out; hover the edge to see it.
+
 ## Scroll wheel preference
 
 **View > Scroll wheel** (also in Preferences > Graph, and as `View: Scroll wheel` in the
