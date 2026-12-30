@@ -37,35 +37,32 @@
 #include "engine/TensorStats.h"
 #include "ir/IR.h"
 
+/// Opaque GLFW window type; defined by GLFW, never by NetVis.
 struct GLFWwindow;
 
 namespace netvis {
 
-// Navigation state lives in its own view header; ViewState holds it by pointer
-// so App.h stays light. Forward-declared here, defined in view/GraphNav.h.
+/// Forward-declared: defined in view/GraphNav.h, created lazily by ensure_nav().
 struct GraphNavState;
 
-// #170: forward-declared so App.h stays light. ScreenshotOptions lives in
-// engine/ScreenshotCli.h, ViewFile in engine/ViewFile.h, and ViewFileApplier (the
-// phased applier behind File > Load View State and `--screenshot --view`) in
-// view/ViewFileApply.h. App.cpp includes the last so Tab's unique_ptr sees a
-// complete type at ~Tab.
+/// Forward-declared so App.h stays light; defined in engine/ScreenshotCli.h,
+/// engine/ViewFile.h and view/ViewFileApply.h. App.cpp includes the last so ~Tab
+/// sees a complete type.
 struct ScreenshotOptions;
 struct ViewFile;
 struct ViewFileApplier;
 
-// Static cost/analyzer report (v0.3.0). Forward-declared so App.h needn't include
-// engine/CostModel.h; ViewState holds it by unique_ptr, rebuilt by ensure_cost().
+/// Static cost/analyzer report (engine/CostModel.h); rebuilt lazily by ensure_cost().
 struct CostReport;
 
-// World<->screen transform for the graph canvas (spec §8.1). world*zoom+pan.
+/// World<->screen transform for the graph canvas: screen = world*zoom + pan.
 struct Camera {
-  ImVec2 pan{0, 0};
-  float zoom = 1.0f;
+  ImVec2 pan{0, 0};   // screen-space offset, in pixels
+  float zoom = 1.0f;  // 1.0 is 100%
 };
 
-// Async tensor decode backing the weight inspector (spec §8.3). Owned by App;
-// filled by a TensorDecodeJob completion on the main thread.
+/// Async tensor decode backing the weight inspector. Owned by App; filled by a
+/// TensorDecodeJob completion on the main thread.
 struct PendingDecode {
   ir::TensorRef tensor;
   bool active = false;   // inspector open for this tensor
@@ -109,14 +106,14 @@ struct PendingDecode {
   uint64_t quant_token = 0;
 };
 
-// A toast message (errors / notices, spec §8.7, §6.5 TorchScript notice).
+/// A transient toast (errors / notices).
 struct Toast {
   std::string text;
-  float ttl = 5.0f;      // seconds remaining
+  float ttl = 5.0f;  // seconds remaining
   bool is_error = false;
 };
 
-// All shared, main-thread-only mutable UI state.
+/// All shared, main-thread-only mutable UI state.
 struct ViewState {
   Camera cam;
 
@@ -335,22 +332,17 @@ struct ViewState {
   float request_pan_y = 0.0f;
 };
 
-// Pre-baked font sizes for LOD text (spec §8.1: switch to no-text LOD rather
-// than drawing illegible glyphs).
+/// Pre-baked font sizes for LOD text: below a threshold the canvas switches to
+/// no-text rather than drawing illegible glyphs.
 struct Fonts {
   ImFont* body = nullptr;    // default UI
   ImFont* small = nullptr;   // node subtitle
   ImFont* bold = nullptr;    // node op_type / headers
 };
 
-// v0.8.0 (#62): one open model = one Tab. App owns a vector of these and an
-// active index; session()/view()/jobs()/decode() redirect to the active tab so
-// every panel free-function is UNCHANGED. Each tab owns its OWN JobSystem: the
-// generation counter is per-pool, so a slow parse/layout in tab A must never
-// cross-cancel tab B's in-flight jobs (the exact reason the diff pipeline has its
-// own JobSystem — see App.h/DiffLoader.h). Order matters: jobs_ is declared
-// BEFORE session_ so the session (which holds a JobSystem&) is destroyed first;
-// ~Tab shuts the pool down before either dies.
+/// One open model = one Tab (#62). Each tab owns its own JobSystem: the generation
+/// counter is per-pool, so a slow parse in one tab cannot cross-cancel another's
+/// jobs. jobs is declared before session so the pool outlives it.
 struct Tab {
   std::unique_ptr<JobSystem> jobs;
   std::unique_ptr<ModelSession> session;
@@ -364,189 +356,171 @@ struct Tab {
   std::unique_ptr<ViewFileApplier> pending_view;
 
   Tab();
-  ~Tab();
+  ~Tab();  // shuts the pool down before the session dies
   Tab(const Tab&) = delete;
   Tab& operator=(const Tab&) = delete;
 };
 
+/// Owns the window, the job systems and the open tabs. The only layer that touches
+/// ImGui; drives one session.update() per frame and routes panels to the active tab.
 class App {
  public:
-  App();
+  App();  // the window is created by init()
   ~App();
 
   App(const App&) = delete;
   App& operator=(const App&) = delete;
 
-  // Initialize window + GL + ImGui. Returns false on failure. `initial_path` may
-  // be empty (opened later via dialog / drop).
+  /// Initialize window + GL + ImGui. `initial_path` may be empty (opened later via
+  /// dialog or drop). False on failure.
   bool init(const std::string& initial_path);
 
-  // Run the main loop until the window closes. Returns process exit code.
+  /// Run the main loop until the window closes; returns the process exit code.
   int run();
 
-  // #170 `netvis --screenshot`: open opt.model_path through the normal pipeline in a
-  // HIDDEN window, wait until the load is quiescent, render at exactly
-  // opt.width x opt.height into an offscreen framebuffer, write a PNG, and tear
-  // down. Returns a ScreenshotExit code (engine/ScreenshotCli.h). `view` is an
-  // optional parsed view file. Do not call init() first: this owns the whole
-  // window lifecycle. See view/AppScreenshot.cpp.
+  /// `netvis --screenshot`: load opt.model_path in a hidden window, render one frame
+  /// offscreen and write a PNG. Owns the window lifecycle; do not call init() first.
+  /// Returns a ScreenshotExit code; `view` is an optional parsed view file.
   int run_screenshot(const ScreenshotOptions& opt, const ViewFile* view);
 
-  // True while a --canvas-only capture is running: frame() then draws only the graph
-  // canvas (no menus, tabs, panels, status bar or toasts). Always false otherwise.
+  /// True while a --canvas-only capture draws only the graph canvas.
   bool canvas_only() const { return capture_.active && capture_.canvas_only; }
 
-  // True for the whole of a `--screenshot` run (full-window or canvas-only). Things
-  // that vary with the machine or the checkout rather than with the model (the
-  // absolute model path) are kept out of the picture while this is set.
+  /// True for the whole of a `--screenshot` run (full-window or canvas-only).
   bool capturing() const { return capture_.active; }
 
-  // Open a file (from dialog / drop / CLI). Delegates to ModelSession.
+  /// Open a model file (dialog / drop / CLI); delegates to ModelSession.
   void open_file(const std::string& path);
 
-  // Kick an async decode for the weight inspector (spec §8.3).
+  /// Kick an async decode for the weight inspector.
   void inspect_tensor(const ir::TensorRef& t);
 
-  // #50: kick an async decode of the SAME-NAMED tensor out of the ACTIVE
-  // comparison model (DiffLoader slot `active_comparison()`), filling the cmp_*
-  // side of the active tab's PendingDecode. No-op unless the inspector currently
-  // holds a tensor and that slot is Ready. If the comparison has no tensor of
-  // that name, this completes immediately with cmp_ok = false and an honest
-  // cmp_error rather than leaving the panel spinning.
+  /// Decode the same-named tensor from the active comparison model into the cmp_*
+  /// side of the tab's PendingDecode. No-op unless the inspector holds a tensor and
+  /// that slot is Ready; a missing name completes at once with cmp_ok=false and an
+  /// honest cmp_error rather than leaving the panel spinning.
   void inspect_tensor_comparison();
 
-  // #49: kick an async single-block dequant preview for the tensor currently in
-  // the inspector, filling the quant_* side of the active tab's PendingDecode.
-  // `block_index` selects the block. Opt-in: only ever called from an explicit
-  // user action in the inspector, never as part of inspect_tensor().
+  /// Decode one quant block of the inspector's tensor. Opt-in: only from an explicit
+  /// user action, never from inspect_tensor(); `block_index` selects the block.
   void preview_tensor_quant_block(uint32_t block_index);
 
+  /// Show a transient toast; `is_error` styles it as an error.
   void add_toast(const std::string& text, bool is_error);
 
   // --- v0.9.4 -------------------------------------------------------------
-  // #106: record the active tab's current view state, unless a restore is in
-  // flight. Called once per frame after input is handled, so a change made this
-  // frame becomes the next undo target. Cheap when nothing changed (the history
-  // drops a snapshot identical to the current one).
+  /// Record the active tab's view state as an undo target, unless a restore is in
+  /// flight. Called once per frame after input; an unchanged snapshot is dropped.
   void record_view_history();
-  // Apply one step. No-op when there is nothing to step to, or when the snapshot
-  // does not match the live model/graph.
+  /// Apply one undo step; a no-op when there is none or it does not match the live
+  /// model/graph.
   void undo_view();
+  /// Apply one redo step; a no-op when there is none.
   void redo_view();
 
-  // #103: capture / restore the whole window's tabs. save_session() is a no-op
-  // when ViewState::restore_session is off, so disabling the pref also stops it
-  // being written. restore_session() opens what was remembered and returns how
-  // many entries were skipped because their path no longer resolves.
+  /// Capture the whole window's tabs. A no-op when ViewState::restore_session is
+  /// off, so disabling the pref also stops it being written.
   void save_session_now();
+  /// Reopen what was remembered; returns how many entries no longer resolve.
   size_t restore_last_session();
 
-  // #104: the live category style, honouring ViewState::accessible_palette.
-  // Panels must call THIS rather than category_color() so the legend, the canvas
-  // and the minimap cannot disagree about what a category looks like.
+  /// The live category style under ViewState::accessible_palette. Panels must use
+  /// this rather than category_color() so legend, canvas and minimap agree.
   CategoryStyle category_style_for(OpCategory c) const;
 
-  // Accessors used by panel free functions — all redirect to the ACTIVE tab
-  // (#62), so panels are agnostic to how many models are open.
+  /// Re-apply the ImGui style after a UI-scale edit; a no-op when the scale is
+  /// unchanged.
+  void apply_ui_scale();
+
+  /// Accessors used by panel free functions — all redirect to the ACTIVE tab (#62).
   ModelSession& session() { return *tabs_[active_tab_]->session; }
   JobSystem& jobs() { return *tabs_[active_tab_]->jobs; }
-  // Comparison-model loader for diff mode (v0.2.0). Backed by its OWN JobSystem
-  // (diff_jobs_) so its generation counter never cross-cancels the primary
-  // session's in-flight parse/layout/shape jobs. Shared across tabs (one diff at
-  // a time, always against the active tab's model).
+  /// Comparison-model loader for diff mode. Backed by its own JobSystem (diff_jobs_)
+  /// so its generation counter never cross-cancels the session's parse/layout jobs;
+  /// shared across tabs (one diff at a time, against the active tab's model).
   DiffLoader& diff_loader() { return *diff_loader_; }
   ViewState& view() { return tabs_[active_tab_]->view; }
   PendingDecode& decode() { return tabs_[active_tab_]->decode; }
 
   // --- v0.8.0 (#62) multi-model tabs -----------------------------------------
-  // Number of open tabs (always >= 1: an empty tab exists at startup).
+  /// Number of open tabs; always at least one (an empty tab exists at startup).
   size_t tab_count() const { return tabs_.size(); }
   size_t active_tab() const { return active_tab_; }
   const std::string& tab_title(size_t i) const { return tabs_[i]->title; }
-  // Switch the active tab (no reload — each tab keeps its fully-loaded state).
+  /// Switch the active tab without reloading; each tab keeps its loaded state.
   void switch_tab(size_t i);
-  // Open a brand-new empty tab and make it active.
+  /// Open a new empty tab and make it active.
   void new_tab();
-  // Close tab `i`; if it was the last tab, a fresh empty one is created so the
-  // app always has at least one. Adjusts active_tab_ to stay in range.
+  /// Close tab `i`; closing the last tab opens a fresh empty one.
   void close_tab(size_t i);
 
   // --- v0.8.0 (#59) command palette ------------------------------------------
-  // App-global (not per-tab) open flag for the Ctrl+P fuzzy command palette.
-  // draw_command_palette() reads/clears it; handle_shortcuts() toggles it.
+  /// App-global (not per-tab) open flag for the Ctrl+P command palette.
   bool& command_palette_open() { return command_palette_open_; }
-  // Toggle dark/light theme + persist (used by a palette action and the menu).
+  /// Set the theme and persist it.
   void set_theme(bool dark) { view().dark_theme = dark; apply_theme(dark); save_prefs(); }
-  // Open the OS file dialog (used by a palette action + the File menu).
   void open_file_dialog();
 
   const Fonts& fonts() const { return fonts_; }
   std::vector<Toast>& toasts() { return toasts_; }
+  /// The GLFW window, or null before init().
   GLFWwindow* window() const { return window_; }
 
-  // #158: the pinch gesture accumulated since the last poll, as a log-scale zoom
-  // (see accumulate_pinch_log). Sampled once per frame in run(), right after
-  // glfwPollEvents, whether or not a canvas draws, so a pinch over the tensor
-  // table can never be applied to a graph later. 0 on every platform without the
-  // macOS bridge.
+  /// This frame's accumulated pinch gesture, as a log-scale zoom (0 without the macOS
+  /// bridge). Sampled once per frame right after glfwPollEvents, so a pinch over
+  /// another panel can never be applied to a graph later.
   float frame_pinch_log() const { return frame_pinch_log_; }
 
-  // Fixed op-category palette (dark-first, spec §8.1). Returns header color.
+  /// Fixed op-category palette (dark-first). Returns the header colour.
   static ImU32 category_color(OpCategory c, bool dark);
 
-  // Export the current canvas view to PNG at 2x (spec §8.7).
+  /// Export the current canvas view to PNG at 2x; *_dialog prompts for a path.
   void export_view_png(const std::string& path);
-  // Prompt for a path then export (used by the File menu + command palette).
   void export_view_dialog();
 
-  // #55 (v0.9.0): export the current graph as vector SVG (world-space, the whole
-  // layout — not just the visible viewport). Reuses the layout boxes/edges +
-  // category colors. Best-effort; no-op with no layout. *_dialog prompts a path.
+  /// Export the whole graph as vector SVG (world space, not just the viewport);
+  /// best-effort, a no-op with no layout. *_dialog prompts for a path.
   void export_view_svg(const std::string& path);
   void export_view_svg_dialog();
 
-  // #56 (v0.8.2): a shareable view-state file (.netvis-view JSON) capturing the
-  // camera pose, nav filters/overlays, and selection so a view can be reproduced.
-  // save_ writes the ACTIVE tab's state; load_ applies it to the active tab (best-
-  // effort; unknown/missing fields keep current values). The *_dialog variants
-  // prompt for a path (File menu + command palette).
+  /// A shareable .netvis-view file: camera, nav, overlays and selection. save_ writes
+  /// the active tab; load_ applies best-effort, keeping current values for unknown or
+  /// missing fields. The *_dialog variants prompt for a path.
   void save_view_state(const std::string& path);
   void load_view_state(const std::string& path);
   void save_view_state_dialog();
   void load_view_state_dialog();
 
-  // Recent files (persisted next to layout cache, spec §8.7).
+  /// Recent file paths, newest first (persisted).
   const std::vector<std::string>& recent_files() const { return recent_; }
 
-  // Persist view preferences (heatmap gradient/scale, theme, toggles) to
-  // view_prefs.json in the cache dir. Called by panels when a pref changes.
-  // Best-effort; failure is silent (a missing prefs file just uses defaults).
+  /// Persist view preferences to view_prefs.json in the cache dir. Best-effort:
+  /// failure is silent and a missing file just means defaults.
   void save_prefs();
 
-  // v0.7.0 (#11): per-plugin enable state (persisted in view_prefs "plugins").
+  /// Per-plugin enable state, persisted in view_prefs under "plugins".
   plugin::PluginEnableSet& plugin_enabled() { return plugin_enabled_; }
-  // The trust gate consulted per discovered plugin (#11 §0.4).
+  /// The trust gate consulted per discovered plugin.
   bool plugin_gate(std::string_view id, plugin::PluginKind kind) const {
     return plugin_enabled_.effective(id, kind);
   }
-  // Reset the Registry to built-ins then re-discover under the current gate (§0.4).
-  // Bumps the session generation so an in-flight cost/shape job over the transient
-  // table is superseded (its result never published). Called at startup + on toggle.
+  /// Reset the Registry to built-ins, re-discover under the current gate, and bump
+  /// the session generation so an in-flight cost/shape job is superseded.
   void reload_plugins();
 
  private:
   GLFWwindow* window_ = nullptr;
-  // #62: open models. Always non-empty (an empty tab is created at startup and
-  // whenever the last tab closes). active_tab_ indexes the currently shown one.
+  /// #62: open models. Always non-empty (an empty tab is created at startup and
+  /// whenever the last tab closes). active_tab_ indexes the currently shown one.
   std::vector<std::unique_ptr<Tab>> tabs_;
   size_t active_tab_ = 0;
-  // Set when active_tab_ is moved programmatically (new_tab/close_tab/switch_tab/
-  // open_file); tells draw_tab_bar to force ImGui's selection to match for ONE
-  // frame, then it is cleared so user clicks own selection thereafter.
+  /// Set when active_tab_ is moved programmatically (new_tab/close_tab/switch_tab/
+  /// open_file); tells draw_tab_bar to force ImGui's selection to match for ONE
+  /// frame, then it is cleared so user clicks own selection thereafter.
   bool want_tab_sync_ = false;
   bool command_palette_open_ = false;  // #59: Ctrl+P palette visibility
-  // Second JobSystem dedicated to the comparison-model load/diff pipeline, kept
-  // separate from the tabs' pools so the generation counters never interfere.
+  /// Second JobSystem dedicated to the comparison-model load/diff pipeline, kept
+  /// separate from the tabs' pools so the generation counters never interfere.
   std::unique_ptr<JobSystem> diff_jobs_;
   std::unique_ptr<DiffLoader> diff_loader_;
   Fonts fonts_;
@@ -555,10 +529,9 @@ class App {
   plugin::PluginEnableSet plugin_enabled_;   // #11: persisted per-plugin enable state
   float frame_pinch_log_ = 0.0f;             // #158: this frame's pinch (see frame_pinch_log())
 
-  // The native file chooser runs out-of-process and is polled per frame (see
-  // FileDialog.h) — a blocking chooser stopped glfwPollEvents and the WM greyed
-  // the window out as "not responding". One chooser at a time; `dialog_kind_`
-  // remembers which menu item asked so poll_file_dialog() can finish the job.
+  // The native chooser runs out-of-process and is polled per frame (FileDialog.h):
+  // a blocking chooser stopped glfwPollEvents and the window greyed out as "not
+  // responding". One chooser at a time; dialog_kind_ remembers which action asked.
   enum class DialogKind {
     None,
     OpenModel,
@@ -574,24 +547,19 @@ class App {
                          const std::string& default_path,
                          const std::vector<std::string>& patterns,
                          const std::string& description);
-  // Drains a finished chooser and runs the action it was opened for.
   void poll_file_dialog();
 
-  // Install the font-metric SizeFn on a tab's session (used by layout to measure
-  // node label extents). Factored out so new_tab()/init() share one definition.
   void install_size_fn(Tab& tab);
 
   // --- #170 headless capture (implemented in App.cpp / AppScreenshot.cpp) ----
-  // init() is init_with(path, {}). A capture uses hidden=true (an invisible
-  // window, no swap, no focus) and hermetic=true (ignore prefs, recent files,
-  // session, imgui.ini and plugin discovery, so the same command gives the same
-  // picture).
+  // init() is init_with(path, {}). A capture uses hidden=true (invisible window, no
+  // swap, no focus) and hermetic=true (ignore prefs, recent files, session,
+  // imgui.ini and plugin discovery, so the same command gives the same picture).
   struct InitConfig {
     bool hidden = false;
     bool hermetic = false;
   };
   bool init_with(const std::string& initial_path, const InitConfig& cfg);
-  // Backend shutdowns, DestroyContext, window and GLFW teardown (the tail of run()).
   void shutdown_window();
 
   struct CaptureConfig {
@@ -603,9 +571,7 @@ class App {
   // Pin DisplaySize / DisplayFramebufferScale / DeltaTime and park the mouse
   // off-screen, after the GLFW backend's NewFrame has written its own values.
   void apply_capture_io_overrides();
-  // The --canvas-only frame: just the graph canvas, filling the viewport.
   void frame_canvas_only();
-  // Advance every tab's pending view-file load (see Tab::pending_view).
   void step_pending_views();
   int capture_body(const ScreenshotOptions& opt, const ViewFile* view);
 
@@ -627,23 +593,24 @@ void draw_weight_inspector(App& app);   // WeightInspector.cpp
 void draw_search_bar(App& app);         // SearchBar.cpp (Ctrl+F overlay)
 void draw_search_results_panel(App& app); // SearchBar.cpp (#53 persistent panel)
 void draw_minimap(App& app);            // Minimap.cpp (drawn inside canvas)
-// #158: the minimap's screen rect, so the canvas can tell a press that belongs to
-// the minimap from one that should pan or select. One geometry, shared with
-// draw_minimap. Must be called inside the canvas child window, as both callers
-// are. False when the minimap is hidden or there is no layout.
+/// The minimap's screen rect, shared with draw_minimap so a press inside it is not
+/// treated as a canvas pan. Must be called inside the canvas child window. False
+/// when the minimap is hidden or there is no layout.
 bool minimap_rect(App& app, ImVec2& out_min, ImVec2& out_max);  // Minimap.cpp
 void draw_tensor_table(App& app);       // TensorTable.cpp (has_graph == false)
 void draw_status_bar(App& app);         // StatusBar.cpp
 void draw_toasts(App& app);             // StatusBar.cpp
+/// Height the status bar reserves at the bottom, in pixels.
 float status_bar_height();              // StatusBar.cpp (App::frame reserves it)
 void draw_command_palette(App& app);    // CommandPalette.cpp (#59)
 
 // Camera helpers shared by canvas / search / minimap (Camera.cpp).
 ImVec2 world_to_screen(const Camera& c, ImVec2 origin, ImVec2 world);
 ImVec2 screen_to_world(const Camera& c, ImVec2 origin, ImVec2 screen);
-// Animate the camera so `world_pt` centers in a viewport of `view_size`.
+/// Ease the camera so `world_pt` centres in a viewport of `view_size`, settling at
+/// `target_zoom`.
 void animate_camera_to(ViewState& vs, ImVec2 world_pt, ImVec2 view_size, float target_zoom);
-// Fit the whole layout bounds into `view_size` (spec §8.1 'F' key).
+/// Fit the whole layout bounds into `view_size` ('F' key).
 void fit_camera(ViewState& vs, ImVec2 bounds_min, ImVec2 bounds_max, ImVec2 view_size);
 
 }  // namespace netvis

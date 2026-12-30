@@ -33,37 +33,18 @@ namespace netvis {
 
 namespace {
 
-// UI-scale bounds (#104). The lower bound is not a taste judgement: ViewState's
-// comment spells out the trap, and it is a one-way door. A scale of 0 (or a
-// negative) renders every window at zero size, INCLUDING this one, so the control
-// that caused the problem becomes unreachable and the only cure is hand-editing
-// view_prefs.json. The widget below is therefore built so it cannot emit a value
-// outside this range at all, rather than emitting one and correcting it later.
-constexpr float kUiScaleMin = 0.75f;
-constexpr float kUiScaleMax = 2.0f;
+constexpr float kUiScaleMin = 0.75f;  ///< lower bound; 0 locks the UI out
+constexpr float kUiScaleMax = 2.0f;   ///< upper bound
 
-// A pristine ViewState, used as the source of every section's reset values.
-//
-// The alternative — a second list of literals next to the reset buttons — drifts:
-// when someone changes a field's initializer in App.h, "Reset" silently keeps
-// restoring the OLD default, which is worse than having no reset at all because
-// it looks like it worked. Reading the defaults off a default-constructed
-// ViewState makes that drift impossible by construction. Cheap: a handful of
-// empty strings/vectors, and the three unique_ptr members stay null.
 const ViewState& pristine_defaults() {
   static const ViewState kDefaults;
   return kDefaults;
 }
 
-// Round a 0..1 colour component back to the 8-bit stop representation.
 uint8_t to_byte(float v) {
   return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
-// Edit one gradient stop. The colour is applied LIVE so the preview strip tracks
-// a drag, but persistence is deferred to IsItemDeactivatedAfterEdit: a drag is
-// one preference change, not the four hundred view_prefs.json rewrites a
-// per-frame save would produce. Returns true on the frame the edit is committed.
 bool edit_gradient_stop(const char* label, HeatmapGradient& grad, Rgba8& stop) {
   float col[3] = {stop.r / 255.0f, stop.g / 255.0f, stop.b / 255.0f};
   if (ImGui::ColorEdit3(label, col,
@@ -85,9 +66,6 @@ bool edit_gradient_stop(const char* label, HeatmapGradient& grad, Rgba8& stop) {
   return commit;
 }
 
-// Compact preview of the active gradient. Editing three stops with no sight of
-// the ramp they produce is not an editor, so this is the minimum that makes the
-// controls above usable; the analyzer panel keeps the full-size version.
 void draw_gradient_preview(const HeatmapGradient& grad) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -106,11 +84,6 @@ void draw_gradient_preview(const HeatmapGradient& grad) {
   ImGui::Dummy(ImVec2(kBarW, kBarH));
 }
 
-// A section's reset control. Deliberately at the FOOT of its section and named
-// after it: reset is per-section by contract (PreferencesPanel.h), and a button
-// labelled only "Reset" sitting under the title of a window called Preferences
-// reads as "reset everything", which is exactly the accident that design exists
-// to prevent. Small, unemphasised, and last.
 bool reset_button(const char* label) {
   const bool hit = ImGui::SmallButton(label);
   if (ImGui::IsItemHovered())
@@ -315,11 +288,17 @@ void draw_preferences_panel(App& app) {
   if (ImGui::SliderFloat("UI scale", &scale, kUiScaleMin, kUiScaleMax, "%.2fx",
                          ImGuiSliderFlags_AlwaysClamp)) {
     vs.ui_scale = std::clamp(scale, kUiScaleMin, kUiScaleMax);
+    app.apply_ui_scale();
     dirty = true;
   }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip(
+        "Scales the menus, panels and tooltips.\n"
+        "Graph node labels are drawn in the canvas and scale with zoom.");
   if (reset_button("Reset accessibility")) {
     vs.accessible_palette = def.accessible_palette;
     vs.ui_scale = std::clamp(def.ui_scale, kUiScaleMin, kUiScaleMax);
+    app.apply_ui_scale();
     dirty = true;
   }
 

@@ -114,28 +114,17 @@ namespace netvis {
 
 namespace {
 
-// GLFW drop callback: forwards the first dropped path to App::open_file. The
-// App* is stashed via glfwSetWindowUserPointer so this free function can reach it.
 void drop_callback(GLFWwindow* window, int count, const char** paths) {
   if (count <= 0 || paths == nullptr) return;
   auto* app = static_cast<App*>(glfwGetWindowUserPointer(window));
   if (app != nullptr && paths[0] != nullptr) app->open_file(paths[0]);
 }
 
-// GLFW reports failures (no display, missing GL/EGL driver, an unsupported
-// call on the current platform) only through this callback. Without it a failed
-// glfwInit/glfwCreateWindow exits silently, which is especially opaque on Linux
-// where the backend (Wayland or X11) is picked at runtime.
 void glfw_error_callback(int code, const char* description) {
   std::fprintf(stderr, "NetVis: GLFW error 0x%x: %s\n", code,
                description != nullptr ? description : "(no description)");
 }
 
-// NETVIS_PLATFORM=wayland|x11 forces a GLFW backend, for the cases where the
-// runtime pick is wrong for a given machine (e.g. a compositor or GL driver
-// that misbehaves natively; x11 then goes through XWayland). Unset or any other
-// value keeps GLFW's default: Wayland when a compositor is running, else X11.
-// Must be called before glfwInit.
 void apply_platform_override() {
   const char* want = std::getenv("NETVIS_PLATFORM");
   if (want == nullptr || *want == '\0') return;
@@ -160,8 +149,6 @@ void apply_platform_override() {
   glfwInitHint(GLFW_PLATFORM, platform);
 }
 
-// Try a short list of platform font files at `size`; return nullptr if none
-// load. Keeps init() from hard-failing on machines without our preferred font.
 ImFont* try_load_font(ImGuiIO& io, float size) {
   static const char* kCandidates[] = {
       "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -343,6 +330,11 @@ bool App::init_with(const std::string& initial_path, const InitConfig& cfg) {
   ImGuiIO& io = ImGui::GetIO();
   if (cfg.hermetic) io.IniFilename = nullptr;        // read no imgui.ini, write none
   io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;  // dockable panels (spec §8).
+  // #104: keyboard navigation. Without this flag ImGui never focuses a widget
+  // from the keyboard, so the panels are reachable only by mouse and the nav
+  // cursor (focus ring) never draws. Enabled here rather than per panel: it is a
+  // context-wide flag and a panel that opts out would be a hole in the promise.
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
   ImGui_ImplGlfw_InitForOpenGL(window_, true);
   const bool gl_ok = ImGui_ImplOpenGL3_Init("#version 330");
@@ -484,15 +476,11 @@ void App::shutdown_window() {
 
 namespace {
 
-// Vertical padding above and below the tab row inside its strip.
 constexpr float kTabStripPadY = 3.0f;
 
-// The strip under the menu bar that App::frame() reserved for the model tabs
-// THIS frame; h == 0 means the tab bar is hidden. File-local, like the
-// dock-layout one-shot in App::frame().
 struct TabStrip {
-  float y = 0.0f;
-  float h = 0.0f;
+  float y = 0.0f;  ///< Top edge of the strip, in screen pixels.
+  float h = 0.0f;  ///< Strip height; 0 hides the bar.
 };
 TabStrip tab_strip;
 
@@ -984,8 +972,6 @@ void App::open_file(const std::string& picked) {
 // further down because new_tab()/close_tab() below are the other callers.
 namespace {
 
-// ViewState -> ViewPrefs. `plugins` is filled by the caller: it is App-owned,
-// not part of any tab's view.
 ViewPrefs prefs_from_view(const ViewState& vs) {
   ViewPrefs p;
   p.dark_theme = vs.dark_theme;
@@ -1006,9 +992,6 @@ ViewPrefs prefs_from_view(const ViewState& vs) {
   return p;
 }
 
-// ViewPrefs -> ViewState. Touches ONLY the preference fields, so it is safe to
-// run against a tab that already has a camera, a selection and a live model —
-// which is exactly what #151 needs when a second tab is born mid-session.
 void apply_prefs_to_view(const ViewPrefs& p, ViewState& vs) {
   vs.dark_theme = p.dark_theme;
   vs.show_minimap = p.show_minimap;
@@ -1379,8 +1362,6 @@ void App::record_view_history() {
 
 namespace {
 
-// Shared by undo_view/redo_view: apply a stepped-to snapshot, or step back if it
-// turns out not to be applicable. `step` returns the entry to try.
 template <typename StepFn>
 void step_history(App& app, ViewState& vs, ModelSession& session, StepFn step) {
   if (!vs.history) return;
@@ -1814,6 +1795,10 @@ void App::reload_plugins() {
 // ---------------------------------------------------------------------------
 void App::apply_theme(bool dark) {
   ImGuiStyle& s = ImGui::GetStyle();
+  // Rebuild from a default style rather than patching the live one: the sizes
+  // below are multiplied by the UI scale, and multiplying an already-scaled
+  // style compounds on every theme switch or slider move (#104).
+  s = ImGuiStyle();
   // Rounded, slightly padded frames throughout (spec §8.7).
   s.FrameRounding = 5.0f;
   s.WindowRounding = 6.0f;
@@ -1885,6 +1870,23 @@ void App::apply_theme(bool dark) {
     set(ImGuiCol_ScrollbarBg, 0.92f, 0.93f, 0.95f, 1.00f);
     set(ImGuiCol_ScrollbarGrab, 0.72f, 0.74f, 0.78f, 1.00f);
   }
+
+  // #104: UI scale. It multiplies the style sizes set above and the default
+  // font, so menus, panels and tooltips grow together. Graph node labels are
+  // deliberately not affected: they are drawn in world space and scale with the
+  // canvas zoom, which is the canvas's own scale control.
+  const float scale = view().ui_scale;
+  ImGui::GetIO().FontGlobalScale = scale;
+  s.ScaleAllSizes(scale);
+  // Keyboard focus ring (#104). ImGuiCol_NavCursor is the 1.91.4 name; the
+  // vendored header keeps ImGuiCol_NavHighlight as an alias for older callers.
+  s.Colors[ImGuiCol_NavCursor] = dark ? ImVec4(0.40f, 0.70f, 0.98f, 1.00f)
+                                      : ImVec4(0.18f, 0.44f, 0.78f, 1.00f);
 }
+
+// #104: re-apply the theme so a UI-scale edit takes effect in the same frame.
+// The theme owns every style size, so one call is the whole apply step; a
+// separate scale path would be a second place for the sizes to drift.
+void App::apply_ui_scale() { apply_theme(view().dark_theme); }
 
 }  // namespace netvis

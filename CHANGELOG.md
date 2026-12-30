@@ -4,6 +4,34 @@ This file starts at the relicensing; earlier history is in the git tags and GitH
 
 ## Unreleased
 
+- **Docs: comment policy replaces the generated doc pass.** A doc-comment sweep
+  had added 10,359 Doxygen lines to a tree that already documented itself in
+  plain `//` prose: 2,403 `@param` lines, a `@brief` on every block, and a second
+  file banner above the one each file already had. `docs/comment-style.md` now
+  states the rule: `///` documents the public contract in a header, one to three
+  lines, no tags, and a `.cpp` keeps plain comments. The headers went from 10,359
+  doc lines to 2,021 (median block 12 lines to 2, longest 186 to 9), the Doxyfile
+  now reads `*.h`/`*.hpp`/`*.md` only, and the generated site builds with zero
+  warnings.
+- **The CI perf gate enforces again (#97, #154).** `bench/baseline.json` is now a
+  `netvis.bench.v2` file produced from the `bench-result` artifact of the
+  perf-gate run on master `4ba6c1d` (AMD EPYC 7763, 4 logical / 2 physical cores,
+  release), so it describes the machine class the gate compares against. A stale
+  baseline can no longer disable the gate silently: `tools/bench_gate.py` exits 3
+  when the committed baseline predates a schema bump, and the workflow fails on
+  that code, while exit 2 (a hardware or build-type mismatch, which is runner
+  allocation) stays a warning. Verified with the real script: a clean run exits 0,
+  a run with the 100k layout stage doubled exits 1, and the old v1 baseline exits
+  3. `bench/README.md` and the README's performance section say exactly this.
+- **#104 accessibility settings now take effect.** The accessible op-category
+  palette reaches the canvas, the legend and SVG export, and the non-colour cue
+  is drawn as a node border (dashed, dotted or double) with its name in the
+  legend, instead of being a preference no renderer read. The UI scale is applied
+  to the ImGui style sizes and the default font and re-applied when the slider
+  moves. Keyboard navigation is enabled
+  (`ImGuiConfigFlags_NavEnableKeyboard`) with a theme-aware focus ring. Graph node
+  labels deliberately do not follow the UI scale: they are drawn in world space
+  and follow the canvas zoom, which the slider's tooltip now says.
 - **Changed default: the scroll wheel now pans the graph instead of zooming (#158).** The canvas now follows Netron: scrolling, or a two-finger swipe on a trackpad, pans up/down and left/right, and Shift+scroll pans sideways with a mouse. Ctrl+scroll zooms at the pointer (Cmd+scroll or Control+scroll on macOS). On macOS the app also reads trackpad pinch (zoom) and precise scroll deltas (1:1 finger tracking) through a small native bridge; that bridge has not yet been tried on real trackpad hardware, so treat both as expected rather than confirmed. Dragging with the left mouse button anywhere on the canvas pans (middle-drag and Space+drag still work). A node is now selected when you release a click, so starting a drag on a node no longer selects it. New keyboard zoom: Shift+Up / Shift+Down zoom in and out about the centre of the view, Shift+Backspace returns to 100% (Ctrl+= / Ctrl+- / Ctrl+0 also work, Cmd on macOS), and the arrow keys pan. **To get the old scroll-to-zoom back, choose View > Scroll wheel > Zoom** (also in Preferences and the command palette). The choice is remembered. Anyone who has used NetVis before (a saved preferences file, recent files, a saved session or a cached layout) sees a one-time notice on the first launch after upgrading; a fresh install does not. That first launch writes only `wheel_mode` to `view_prefs.json` (merged into an existing file, never replacing it), so no other setting is pinned to today's default. Two differences from Netron are deliberate: Shift+scroll pans sideways rather than zooming, and Cmd+scroll zooms on macOS. See `docs/canvas-controls.md`.
 - The shortcut reference no longer claims Ctrl means the Control key on macOS: Dear ImGui maps Ctrl shortcuts to Cmd there.
 - The Open dialog and the diff panel's "Add comparison..." picker now list every extension the format detector recognises: `.xml` (OpenVINO), `.npz`, `.keras`, `.h5` / `.hdf5`, `.mlmodel` and `.mlpackage`, `.pkl` / `.pickle`, on top of the previous `.onnx`, `.tflite`, `.safetensors`, `.gguf`, `.pt` / `.pth` / `.bin` and `.pb`. Those formats always parsed; they just could not be picked from the GUI. The first filter is now "All supported models", followed by "All files" on Linux (zenity-family choosers and kdialog) and Windows; the macOS chooser takes a list of types only, so it shows the model types without an "All files" entry. A file with another or no extension (which content detection would still accept) or a WASM-plugin format is therefore opened with "All files", or by drag-and-drop or the command line on macOS. Both dialogs build their filter from the detector's own extension table (plus `.mlpackage`), and a test fails if the detector, including its zip and `.mlmodel` tiebreaks, learns an extension that table lacks. On Linux the Open filter now also matches upper-case extensions such as `Model.ONNX`; Save dialogs keep their plain, single filter, so KDE's save dialog still appends the extension and asks before overwriting. A `.mlpackage` directory can be picked only where the system chooser treats packages as files (macOS); elsewhere drag it onto the window or pass it on the command line. A bundle picked on macOS comes back with a trailing slash; it is now normalised, so its tab and the diff panel show its name and it does not appear twice in Recent. Part of #135.
