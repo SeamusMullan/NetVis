@@ -71,6 +71,9 @@ CostTint cost_tint_for_display(App& app, int32_t display_id);
 /// App.view().cost plus the current selection.
 void draw_cost_section(App& app);
 
+/// The "Analyzer" window: computed costs, memory and quantization.
+void draw_analyzer_panel(App& app);
+
 /// Sortable, virtualized per-node cost table (graph mode only): op, name, FLOPs,
 /// params, weight bytes, activation bytes. Renders only visible rows via
 /// ImGuiListClipper (O(visible), safe at 100k nodes); a click selects that IR node

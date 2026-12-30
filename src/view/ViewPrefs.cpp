@@ -60,6 +60,9 @@ void read_bool(const nlohmann::json& j, const char* key, bool& dst) {
 constexpr float kUiScaleMin = 0.75f;
 constexpr float kUiScaleMax = 2.0f;
 
+// Raise it when the node boxes change enough to tell existing users about it again.
+constexpr int kNodeViewVersion = 1;
+
 // Whether `p` exists. Any error (a permissions problem, a dangling link) counts as
 // "no": the notice this feeds is a courtesy, and a probe that cannot tell must not
 // invent an upgrade.
@@ -93,6 +96,7 @@ void save_view_prefs(const ViewPrefs& p) {
   j["plugins"] = p.plugins.to_json();
   j["edge_routing"] = p.edge_routing;  // #22 (v0.9.0)
   j["wheel_mode"] = wheel_mode_name(p.wheel_mode);  // #158
+  j["node_view"] = kNodeViewVersion;
   j["node_weights"] = p.node_weights;
   j["node_attributes"] = p.node_attributes;
   j["node_names"] = p.node_names;
@@ -118,7 +122,8 @@ void save_view_prefs(const ViewPrefs& p) {
   if (f) f << j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
-bool stamp_wheel_mode(WheelMode mode) {
+// Write one key into view_prefs.json and leave the rest of the file as it is.
+static bool stamp_key(const char* key, const nlohmann::json& value) {
   const std::string path = view_prefs_file_path();
   nlohmann::json j = nlohmann::json::object();
   {
@@ -136,12 +141,16 @@ bool stamp_wheel_mode(WheelMode mode) {
       return false;  // present but unreadable: not a fresh install, so not ours
     }
   }
-  j["wheel_mode"] = wheel_mode_name(mode);
+  j[key] = value;
   std::ofstream out(path);
   if (!out) return false;
   out << j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
   return static_cast<bool>(out);
 }
+
+bool stamp_wheel_mode(WheelMode mode) { return stamp_key("wheel_mode", wheel_mode_name(mode)); }
+
+bool stamp_node_view() { return stamp_key("node_view", kNodeViewVersion); }
 
 bool has_prior_user_data(const std::string& cache_dir) {
   namespace fs = std::filesystem;
@@ -164,21 +173,31 @@ bool has_prior_user_data(const std::string& cache_dir) {
   return false;  // also reached when an increment fails: the iterator becomes end
 }
 
-WheelDefaultAction wheel_default_action(const ViewPrefsLoadInfo& info,
-                                        bool prior_user_data) {
-  // A usable file that already says what the wheel does: nothing changed for them.
-  if (info.file_read && info.wheel_mode_present) return WheelDefaultAction::None;
-  // A usable file from before wheel_mode existed, or with a bad wheel_mode value:
-  // the user has been here, and the wheel used to zoom.
+// What to do about a default that changed, given whether the file already has the key
+// that arrived with the change.
+static WheelDefaultAction changed_default_action(const ViewPrefsLoadInfo& info, bool key_present,
+                                                 bool prior_user_data) {
+  // A usable file that already has the key: nothing changed for them.
+  if (info.file_read && key_present) return WheelDefaultAction::None;
+  // A usable file from before the key existed, or with a bad value for it: the user has
+  // been here, and it used to work differently.
   if (info.file_read) return WheelDefaultAction::Notify;
   // A file that exists but could not be used (malformed, not an object). Leave it
   // alone: rewriting it at startup would destroy whatever the user was editing, and
   // the first preference they change rewrites it anyway.
   if (info.file_present) return WheelDefaultAction::None;
   // No prefs file. view_prefs.json is only written when a preference CHANGES, so a
-  // user who never touched a setting has none, and their wheel still switches from
-  // zoom to pan. Other NetVis files say whether they have been here before.
+  // user who never touched a setting has none, and the default still changes for them.
+  // Other NetVis files say whether they have been here before.
   return prior_user_data ? WheelDefaultAction::Notify : WheelDefaultAction::Stamp;
+}
+
+WheelDefaultAction wheel_default_action(const ViewPrefsLoadInfo& info, bool prior_user_data) {
+  return changed_default_action(info, info.wheel_mode_present, prior_user_data);
+}
+
+WheelDefaultAction node_view_action(const ViewPrefsLoadInfo& info, bool prior_user_data) {
+  return changed_default_action(info, info.node_view_present, prior_user_data);
 }
 
 ViewPrefs load_view_prefs(const ViewPrefs& base) {
@@ -249,6 +268,7 @@ ViewPrefs load_view_prefs(const ViewPrefs& base, ViewPrefsLoadInfo* info) {
     }
     // #158: only an exact "pan" / "zoom" string counts. Anything else (a number,
     // null, "Zoom", "scroll") keeps the base and is reported as absent.
+    seen.node_view_present = j.contains("node_view") && j["node_view"].is_number_integer();
     if (j.contains("wheel_mode") && j["wheel_mode"].is_string()) {
       WheelMode wm = p.wheel_mode;
       if (wheel_mode_from_name(j["wheel_mode"].get<std::string>(), wm)) {

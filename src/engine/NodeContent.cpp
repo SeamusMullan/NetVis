@@ -226,14 +226,22 @@ std::string attr_value_string(const ir::Model& model, const ir::AttrValue& v,
   return cut_end(out, max_chars);
 }
 
+static bool has_named_slots(const ir::Model& model) {
+  const std::string_view format = model.str(model.format_name);
+  return format == "ONNX" || format == "TFLite";
+}
+
+std::string_view input_slot_name(const ir::Model& model, const ir::Node& n, uint32_t slot) {
+  return has_named_slots(model) ? op_input_name(model.str(n.op_type), slot) : std::string_view{};
+}
+
 NodeContentBuilder::NodeContentBuilder(const ir::Model& model, uint32_t graph_index,
                                        const CollapseTree& collapse,
                                        NodeContentOptions options)
     : model_(model), collapse_(collapse), options_(options) {
   if (graph_index >= model.graphs.size()) return;
   graph_ = &model.graphs[graph_index];
-  const std::string_view format = model.str(model.format_name);
-  named_slots_ = format == "ONNX" || format == "TFLite";
+  named_slots_ = has_named_slots(model);
   if (!options_.weights) return;
   weight_by_name_.reserve(graph_->initializers.size());
   for (uint32_t i = 0; i < graph_->initializers.size(); ++i) {

@@ -23,6 +23,13 @@ This file starts at the relicensing; earlier history is in the git tags and GitH
 - **Long edges are tidier.** An edge that passes several layers follows the gap kept for
   it between the boxes as one smooth curve; before, it was a single curve that could cut
   through them. This applies to all three edge styles.
+- **The sidebar reads like Netron's.** A node shows its type, name, attributes, inputs
+  and outputs, with the documented input names (`W`, `B`). Each input opens in place to
+  its type, shape and source; a weight can be inspected from there, which had no route
+  from a node before. With nothing selected, the model's inputs and outputs are listed.
+  Costs, memory and quantization moved to an **Analyzer** tab beside it.
+- **One notice for existing users** says what changed in the graph and how to get node
+  names back. A fresh install does not see it.
 - **Light theme:** the tabs of an unfocused panel had dark text on dark blue.
 - **Docs: comment policy replaces the generated doc pass.** A doc-comment sweep
   had added 10,359 Doxygen lines to a tree that already documented itself in

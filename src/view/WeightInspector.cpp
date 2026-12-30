@@ -459,7 +459,7 @@ void draw_weight_inspector(App& app) {
   PendingDecode& d = app.decode();
 
   if (!d.active) {
-    ImGui::TextDisabled("Select a tensor and click Inspect.");
+    ImGui::TextDisabled("Open a weight in Properties and click Inspect values.");
     ImGui::End();
     return;
   }

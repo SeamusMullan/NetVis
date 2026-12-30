@@ -637,6 +637,7 @@ void App::frame() {
     ImGui::DockBuilderDockWindow("Graph", center);
     ImGui::DockBuilderDockWindow("Tensors", center);
     ImGui::DockBuilderDockWindow("Properties", right);
+    ImGui::DockBuilderDockWindow("Analyzer", right);  // a tab behind Properties
     ImGui::DockBuilderDockWindow("Weight Inspector", right_bottom);
     ImGui::DockBuilderFinish(dock_id);
   }
@@ -797,6 +798,7 @@ void App::frame() {
   draw_legend_panel(*this);
   draw_bookmarks_panel(*this);
   draw_properties_panel(*this);
+  draw_analyzer_panel(*this);
   draw_weight_inspector(*this);
   draw_search_bar(*this);
   draw_search_results_panel(*this);  // #53: persistent results panel (self-hides)
@@ -1826,6 +1828,17 @@ void App::load_prefs() {
     toasts_.back().ttl = 15.0f;
   }
   if (act != WheelDefaultAction::None) stamp_wheel_mode(view().wheel_mode);
+
+  // The same, once, for the graph that now looks like Netron's.
+  const WheelDefaultAction look = node_view_action(info, prior_data);
+  if (look == WheelDefaultAction::Notify) {
+    add_toast("The graph now shows weights, tensor shapes, and the model's inputs and outputs, "
+              "like Netron. Node names are off: Ctrl+U (Cmd+U on macOS) or View > Names shows "
+              "them. Costs are in the Analyzer tab.",
+              false);
+    toasts_.back().ttl = 15.0f;
+  }
+  if (look != WheelDefaultAction::None) stamp_node_view();
 }
 
 void App::reload_plugins() {

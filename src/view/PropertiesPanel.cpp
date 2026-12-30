@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // view/PropertiesPanel.cpp — the "Properties" inspector panel (spec §8.2).
 //
-// Shows details for whatever is selected: a leaf IR node (op_type, name,
-// category, typed attribute table, click-to-jump inputs/outputs), a collapse
-// GROUP (label / instances / expand toggle), or — when nothing is selected —
-// the MODEL ROOT (format, producer, metadata, and cheap graph stats).
+// What the FILE says about the selection, in Netron's order: a node's type, name,
+// attributes, inputs and outputs, where each input opens in place and a weight can be
+// inspected from there; a model input or output; a collapsed group; or, with nothing
+// selected, the model with its inputs, outputs and metadata. What NetVis computes is in
+// the Analyzer panel (CostPanel.cpp).
 //
 // PERF/DECISION: this panel reads ONLY structural IR (already parsed and
 // published on the main thread) — never a tensor payload. The Inspect button on
@@ -12,6 +13,7 @@
 // payload-reading job (spec §2.1). Param counts sum TensorRef::elem_count(),
 // which is pure shape arithmetic, so "total params" costs nothing at the bytes
 // level even for multi-GB models.
+#include <algorithm>
 #include <cctype>
 #include <cfloat>
 #include <cstdint>
@@ -25,14 +27,13 @@
 // LayoutEngine.h defines SizeFn, which the frozen ModelSession.h (pulled in by
 // App.h) references without including it; include it first so App.h compiles.
 #include "engine/LayoutEngine.h"
-#include "engine/CostModel.h"   // #32: compute_receptive_fields / NodeReceptiveField
+#include "engine/NodeContent.h"
 #include "engine/OpCategory.h"
 #include "engine/ViewFile.h"  // kAttrFilterUiBytes
 #include "engine/plugin/Registry.h"
 #include "ir/IR.h"
 #include "parsers/gguf/GgufMetadata.h"  // #44: well-known GGUF KV grouping
 #include "view/App.h"
-#include "view/CostPanel.h"
 #include "view/GraphNav.h"
 #include "view/PanelHelpers.h"
 
@@ -48,31 +49,123 @@ using panel_detail::node_to_json;
 using panel_detail::resolve_edge_value;
 using panel_detail::shape_string;
 
-// Render one value's name/shape/dtype row with click-to-jump. `value_idx` is an
-// index into `g.values`. Jumping selects the display node containing that
-// value's producer node (spec §8.2 click-to-jump).
-void draw_value_row(App& app, const ir::Model& model, const ir::Graph& g,
-                    uint32_t value_idx, int row_id) {
+constexpr float kKeyColumn = 90.0f;  // where the value of a key/value line starts
+
+// One "key  value" line. Only the value is a copy box (#152): nobody pastes the key.
+void kv(const char* key, std::string_view value) {
+  ImGui::TextDisabled("%s", key);
+  ImGui::SameLine(kKeyColumn * ImGui::GetFontSize() / 15.0f);
+  copyable_text(key, value.empty() ? std::string_view("-") : value);
+}
+
+std::string type_string(const ir::Model& model, ir::DType dtype, StringId label) {
+  if (dtype == ir::DType::Unknown && label.valid()) return std::string(model.str(label));
+  return ir::dtype_name(dtype);
+}
+
+// The initializer behind each input of the selected node, or -1. Kept for one node, so
+// the search through every weight of the graph runs once per selection.
+const std::vector<int32_t>& weights_of_node(const App& app, const ir::Model& model,
+                                            const ir::Graph& g, uint32_t node_index) {
+  struct Cache {
+    const ir::Model* model = nullptr;
+    uint64_t generation = 0;
+    const ir::Graph* graph = nullptr;
+    uint32_t node = UINT32_MAX;
+    std::vector<int32_t> slots;
+  };
+  static Cache c;  // main thread only
+  const uint64_t gen = const_cast<App&>(app).session().generation();
+  if (c.model == &model && c.generation == gen && c.graph == &g && c.node == node_index)
+    return c.slots;
+  c = Cache{&model, gen, &g, node_index, {}};
+  const ir::Node& n = g.nodes[node_index];
+  c.slots.assign(n.inputs.count, -1);
+  for (uint32_t s = 0; s < n.inputs.count; ++s) {
+    const uint32_t v = resolve_edge_value(g, n.inputs, s);
+    if (v >= g.values.size() || g.values[v].producer >= 0) continue;
+    for (size_t t = 0; t < g.initializers.size(); ++t) {
+      if (g.initializers[t].name != g.values[v].name) continue;
+      c.slots[s] = static_cast<int32_t>(t);
+      break;
+    }
+  }
+  return c.slots;
+}
+
+// One input or output: its role, then the value's name, which opens in place to the type,
+// the shape and where the value comes from. `weight` is an index into the initializers, or
+// -1. The arrow at the right goes to the box the value comes from.
+void draw_value_row(App& app, const ir::Model& model, const ir::Graph& g, uint32_t value_idx,
+                    std::string_view role, int32_t weight, int row_id) {
   ImGui::PushID(row_id);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextDisabled("%.*s", static_cast<int>(role.size()), role.data());
+  ImGui::SameLine(kKeyColumn * ImGui::GetFontSize() / 15.0f);
   if (value_idx >= g.values.size()) {
-    ImGui::TextDisabled("(unresolved edge)");
+    ImGui::TextDisabled("(none)");  // an optional input the model leaves out
     ImGui::PopID();
     return;
   }
   const ir::ValueInfo& vi = g.values[value_idx];
-  std::string_view name = model.str(vi.name);
-  std::string label(name.empty() ? "(anon)" : name);
-  label += "  ";
-  label += shape_string(vi.shape);
-  label += "  ";
-  label += ir::dtype_name(vi.dtype);
+  const ir::TensorRef* t = weight >= 0 && static_cast<size_t>(weight) < g.initializers.size()
+                               ? &g.initializers[static_cast<size_t>(weight)]
+                               : nullptr;
+  const std::string_view name = model.str(vi.name);
+  const std::string shape = t != nullptr      ? dims_string(t->shape)
+                            : vi.shape.empty() ? std::string()
+                                               : dims_string(vi.shape);
 
-  // Selectable so the whole row is a jump target.
-  if (ImGui::Selectable(label.c_str(), false)) {
-    // To the operator that makes the value, or to the box of a model input. A weight has
-    // neither, so only the value selection is recorded.
-    app.view().selected_value = static_cast<int32_t>(value_idx);
-    nav_jump_to_value_producer(app, value_idx);
+  // A node's own output comes from the node itself: nowhere to go.
+  const int32_t sel = app.view().selected_display;
+  const auto& display = app.session().collapse().display_nodes();
+  const bool own_output = sel >= 0 && static_cast<size_t>(sel) < display.size() &&
+                          display[static_cast<size_t>(sel)].is_leaf() && vi.producer >= 0 &&
+                          display[static_cast<size_t>(sel)].ir_node ==
+                              static_cast<uint32_t>(vi.producer);
+  const bool has_source =
+      t == nullptr && !own_output && (vi.producer >= 0 || panel_detail::display_index_for_io(
+                                               app.session().collapse(), value_idx) >= 0);
+  const float arrow_w = ImGui::GetFrameHeight();
+  const float right = ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX();
+  const std::string label =
+      elide_middle(name.empty() ? std::string_view("(unnamed)") : name, 40) + "###value";
+  // The shape follows the name when there is room for it.
+  const float shape_x = ImGui::GetCursorPosX() + ImGui::GetTreeNodeToLabelSpacing() +
+                        ImGui::CalcTextSize(label.c_str(), nullptr, true).x +
+                        ImGui::GetFontSize() * 0.8f;
+  const bool open = ImGui::TreeNodeEx(
+      label.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_AllowOverlap |
+                         ImGuiTreeNodeFlags_FramePadding);
+  if (!shape.empty() && shape_x + ImGui::CalcTextSize(shape.c_str()).x < right - arrow_w) {
+    ImGui::SameLine(shape_x);
+    ImGui::TextDisabled("%s", shape.c_str());
+  }
+  if (has_source) {
+    ImGui::SameLine(right - arrow_w);
+    if (ImGui::ArrowButton("go", ImGuiDir_Right)) {
+      app.view().selected_value = static_cast<int32_t>(value_idx);
+      nav_jump_to_value_producer(app, value_idx);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Go to where this value comes from");
+  }
+  if (open) {
+    if (!name.empty()) kv("name", name);
+    kv("type", t != nullptr ? type_string(model, t->dtype, t->dtype_label)
+                            : std::string(ir::dtype_name(vi.dtype)));
+    kv("shape", shape.empty() ? std::string_view("unknown") : std::string_view(shape));
+    if (t != nullptr) {
+      kv("size", human_bytes(t->byte_len));
+      if (t->external_path.valid()) kv("file", model.str(t->external_path));
+      if (ImGui::SmallButton("Inspect values")) app.inspect_tensor(*t);
+    } else if (vi.producer >= 0 && static_cast<size_t>(vi.producer) < g.nodes.size()) {
+      const ir::Node& from = g.nodes[static_cast<size_t>(vi.producer)];
+      std::string text(model.str(from.op_type));
+      if (const std::string_view fn = model.str(from.name); !fn.empty())
+        (text += "  ") += fn;
+      kv("from", text);
+    }
+    ImGui::TreePop();
   }
   ImGui::PopID();
 }
@@ -114,17 +207,25 @@ void draw_attributes(App& app, const ir::Model& model, const ir::Graph& g,
   }
   const std::string_view needle(vs.attr_filter);  // icontains folds case both sides
 
-  const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
-                                ImGuiTableFlags_SizingStretchProp;
+  // By name, as in the node boxes: the order in the file is the exporter's accident.
+  std::vector<uint32_t> order;
+  for (uint32_t a = 0; a < node.attributes.count; ++a) {
+    const size_t ai = static_cast<size_t>(node.attributes.begin) + a;
+    if (ai >= g.attributes.size()) break;  // defensive: malformed range
+    order.push_back(static_cast<uint32_t>(ai));
+  }
+  std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+    return model.str(g.attributes[a].name) < model.str(g.attributes[b].name);
+  });
+
+  const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_NoSavedSettings;
   if (!ImGui::BeginTable("attrs", 2, flags)) return;
-  ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, 140.0f);
-  ImGui::TableSetupColumn("value");
-  ImGui::TableHeadersRow();
+  ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed,
+                          130.0f * ImGui::GetFontSize() / 15.0f);
+  ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
 
   uint32_t shown = 0;
-  for (uint32_t a = 0; a < node.attributes.count; ++a) {
-    uint32_t ai = node.attributes.begin + a;
-    if (ai >= g.attributes.size()) break;  // defensive: malformed range
+  for (const uint32_t ai : order) {
     const ir::Attribute& attr = g.attributes[ai];
     if (!needle.empty() && !panel_detail::icontains(model.str(attr.name), needle))
       continue;  // #60: filtered out by name
@@ -219,16 +320,29 @@ void draw_attributes(App& app, const ir::Model& model, const ir::Graph& g,
 // The MODEL ROOT view shown when nothing is selected (spec §8.2).
 void draw_model_root(App& app, const ir::Model& model) {
   ImGui::SeparatorText("Model");
-  auto kv = [](const char* k, std::string_view val) {
-    ImGui::TextDisabled("%s", k);
-    ImGui::SameLine(160.0f);
-    // #152: only the VALUE becomes a copy-box — the key is a dim label nobody
-    // pastes anywhere. `k` doubles as the ImGui id: unique and stable per row.
-    copyable_text(k, val.empty() ? std::string_view("-") : val);
-  };
   kv("format", model.str(model.format_name));
   kv("producer", model.str(model.producer));
   kv("version", model.str(model.version_info));
+
+  // The inputs and outputs of the graph on screen. The input and output boxes at the end
+  // of the display list are that list, already without the weights.
+  const uint32_t gi = app.session().current_graph();
+  const auto& display = app.session().collapse().display_nodes();
+  if (gi < model.graphs.size() && !display.empty() && display.back().is_io()) {
+    size_t first = display.size();
+    while (first > 0 && display[first - 1].is_io()) --first;
+    for (const bool output : {false, true}) {
+      ImGui::SeparatorText(output ? "Outputs" : "Inputs");
+      int n = 0;
+      for (size_t i = first; i < display.size(); ++i) {
+        if (display[i].io_output != output) continue;
+        draw_value_row(app, model, model.graphs[gi], display[i].io_value, std::to_string(n),
+                       -1, static_cast<int>(i));
+        ++n;
+      }
+      if (n == 0) ImGui::TextDisabled("(none)");
+    }
+  }
 
   // #44: GGUF metadata summary. GGUF is table-mode (has_graph==false), so this
   // model-root view is what a GGUF user sees in Properties (the tensor table
@@ -326,9 +440,6 @@ void draw_model_root(App& app, const ir::Model& model) {
   if (model.unlocated_weights > 0)
     ImGui::TextDisabled("(lower bound: %llu packed value(s) not located)",
                         static_cast<unsigned long long>(model.unlocated_weights));
-
-  // v0.3.0 analyzer: model-wide cost totals + quant-coverage + heatmap toggle.
-  draw_cost_section(app);
 }
 
 }  // namespace
@@ -384,7 +495,6 @@ void draw_properties_panel(App& app) {
     copyable_text_fmt("grpmem", "%zu nodes", grp.member_nodes.size());
     const char* btn = dn.expanded ? "Collapse" : "Expand";
     if (ImGui::Button(btn)) session.toggle_group(dn.group_index);
-    draw_cost_section(app);  // per-instance + rolled-up (xN) group cost + totals
     ImGui::End();
     return;
   }
@@ -395,16 +505,9 @@ void draw_properties_panel(App& app) {
     const ir::ValueInfo& v = model->graphs[session.current_graph()].values[dn.io_value];
     const std::string_view name = model->str(v.name);
     ImGui::SeparatorText(dn.io_output ? "Output" : "Input");
-    ImGui::TextUnformatted("name:     ");
-    ImGui::SameLine(0.0f, 0.0f);
-    copyable_text("ioname", name.empty() ? std::string_view("(unnamed)") : name);
-    ImGui::TextUnformatted("shape:    ");
-    ImGui::SameLine(0.0f, 0.0f);
-    copyable_text("ioshape", shape_string(v.shape));
-    ImGui::TextUnformatted("type:     ");
-    ImGui::SameLine(0.0f, 0.0f);
-    copyable_text("iotype", ir::dtype_name(v.dtype));
-    draw_cost_section(app);
+    kv("name", name);
+    kv("type", ir::dtype_name(v.dtype));
+    kv("shape", v.shape.empty() ? std::string("unknown") : dims_string(v.shape));
     ImGui::End();
     return;
   }
@@ -424,54 +527,9 @@ void draw_properties_panel(App& app) {
   OpCategory cat = plugin::resolve_category(*model, g, node);  // v0.6.0 #8
 
   ImGui::SeparatorText("Node");
-  // #152: op_type and (especially) the node name are the two strings users
-  // actually lift out of this panel to paste into a script or an issue.
-  ImGui::TextUnformatted("op:       ");
-  ImGui::SameLine(0.0f, 0.0f);
-  copyable_text("op", op.empty() ? std::string_view("?") : op);
-  ImGui::TextUnformatted("name:     ");
-  ImGui::SameLine(0.0f, 0.0f);
-  copyable_text("name", name.empty() ? std::string_view("(unnamed)") : name);
-  ImGui::TextUnformatted("category: ");
-  ImGui::SameLine(0.0f, 0.0f);
-  copyable_text("category", category_name(cat));
-
-  // #32: per-node receptive field (conv/pool stacks). Cached per (generation,
-  // graph, enrich) since it's a pure O(V+E) pass over shapes — recompute only when
-  // the model/graph/shape-epoch changes, not per selection or per frame.
-  {
-    // Key includes the MODEL POINTER: per-tab JobSystems make (generation, graph,
-    // enrich) collide across tabs (each starts at gen 0), so without the model
-    // identity a second tab's node would be looked up in the first tab's RF table
-    // (the #62 multi-tab collision that #14's cache avoids via its report ptr).
-    static std::vector<NodeReceptiveField> rf_cache;
-    static const ir::Model* rf_model = nullptr;
-    static uint64_t rf_gen = UINT64_MAX;
-    static uint32_t rf_graph = UINT32_MAX;
-    static uint64_t rf_enrich = UINT64_MAX;
-    const uint64_t gen = session.generation();
-    const uint64_t enrich = session.enrich_generation();
-    if (rf_model != model || rf_gen != gen || rf_graph != gi || rf_enrich != enrich) {
-      rf_cache = compute_receptive_fields(*model, gi);
-      rf_model = model;
-      rf_gen = gen;
-      rf_graph = gi;
-      rf_enrich = enrich;
-    }
-    if (dn.ir_node < rf_cache.size() && rf_cache[dn.ir_node].known) {
-      ImGui::TextUnformatted("recept. field: ");
-      // #152: keep the LABEL hoverable too — the tooltip below is the only place
-      // that says what this number means, so halving its hover target is a loss.
-      const bool rf_label_hovered = ImGui::IsItemHovered();
-      ImGui::SameLine(0.0f, 0.0f);
-      copyable_text_fmt("rf", "%llu",
-                        static_cast<unsigned long long>(rf_cache[dn.ir_node].rf));
-      if (rf_label_hovered || ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "Receptive field along the first spatial axis: input pixels that "
-            "influence one output pixel (conv/pool stack, shape-derived).");
-    }
-  }
+  kv("type", op.empty() ? std::string_view("?") : op);
+  kv("name", name.empty() ? std::string_view("(unnamed)") : name);
+  kv("category", category_name(cat));
 
   // #57: copy the whole node (op/attrs/input-output shapes) as JSON.
   if (ImGui::SmallButton("Copy as JSON")) {
@@ -479,31 +537,28 @@ void draw_properties_panel(App& app) {
     ImGui::SetClipboardText(js.c_str());
   }
 
-  ImGui::SeparatorText("Attributes");
-  draw_attributes(app, *model, g, node);
+  if (node.attributes.count > 0) {
+    ImGui::SeparatorText("Attributes");
+    draw_attributes(app, *model, g, node);
+  }
 
   ImGui::SeparatorText("Inputs");
-  if (node.inputs.count == 0) {
-    ImGui::TextDisabled("(none)");
-  } else {
-    for (uint32_t s = 0; s < node.inputs.count; ++s) {
-      uint32_t vidx = resolve_edge_value(g, node.inputs, s);
-      draw_value_row(app, *model, g, vidx, static_cast<int>(s));
-    }
+  const std::vector<int32_t>& weights = weights_of_node(app, *model, g, dn.ir_node);
+  for (uint32_t s = 0; s < node.inputs.count; ++s) {
+    std::string role(input_slot_name(*model, node, s));
+    if (role.empty()) role = std::to_string(s);
+    draw_value_row(app, *model, g, resolve_edge_value(g, node.inputs, s), role,
+                   s < weights.size() ? weights[s] : -1, static_cast<int>(s));
   }
+  if (node.inputs.count == 0) ImGui::TextDisabled("(none)");
 
   ImGui::SeparatorText("Outputs");
-  if (node.outputs.count == 0) {
-    ImGui::TextDisabled("(none)");
-  } else {
-    for (uint32_t s = 0; s < node.outputs.count; ++s) {
-      uint32_t vidx = resolve_edge_value(g, node.outputs, s);
-      // Offset ids so input/output selectables never collide in the ID stack.
-      draw_value_row(app, *model, g, vidx, static_cast<int>(s) + 100000);
-    }
-  }
+  // Offset ids, so that input and output rows never share one.
+  for (uint32_t s = 0; s < node.outputs.count; ++s)
+    draw_value_row(app, *model, g, resolve_edge_value(g, node.outputs, s), std::to_string(s), -1,
+                   static_cast<int>(s) + 100000);
+  if (node.outputs.count == 0) ImGui::TextDisabled("(none)");
 
-  draw_cost_section(app);  // this node's FLOPs/params/bytes + model totals
   ImGui::End();
 }
 

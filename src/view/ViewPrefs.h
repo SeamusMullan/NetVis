@@ -100,6 +100,8 @@ struct ViewPrefsLoadInfo {
   /// `wheel_mode` was a string wheel_mode_from_name() accepts; a wrong-typed,
   /// unknown or wrong-case value counts as absent, so it gets rewritten too.
   bool wheel_mode_present = false;
+  /// The file was written by a release with the Netron-like node boxes.
+  bool node_view_present = false;
 };
 
 /// Record ONLY `wheel_mode`, leaving every other key — including ones this build
@@ -110,6 +112,9 @@ struct ViewPrefsLoadInfo {
 /// today's defaults for a user who never changed them, so a later release that
 /// improved a default would never reach them.
 bool stamp_wheel_mode(WheelMode mode);
+
+/// Record, in the same careful way, that this user has met the Netron-like node boxes.
+bool stamp_node_view();
 
 /// Whether the cache directory shows NetVis has been used here before: a
 /// recent.json, a session.json, or a cached layout (`*.nvl`), by existence only.
@@ -134,6 +139,9 @@ enum class WheelDefaultAction : uint8_t {
 /// false without probing when `info.file_present`.
 WheelDefaultAction wheel_default_action(const ViewPrefsLoadInfo& info,
                                         bool prior_user_data);
+
+/// The same decision for the Netron-like node boxes: Notify an existing user, once.
+WheelDefaultAction node_view_action(const ViewPrefsLoadInfo& info, bool prior_user_data);
 
 /// Read view_prefs.json OVER `base`. Every key that is absent, wrongly typed or out
 /// of range leaves `base`'s field untouched, so an older file loads as "keep the
