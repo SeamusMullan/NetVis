@@ -101,16 +101,23 @@ endif()
 # =============================================================================
 
 # nlohmann/json — SafeTensors header + config files.
+# Release archive, not git: 110 KB against a clone of about 190 MB even when shallow.
+# The hash is the one published in the v3.11.3 release notes; update both together.
 FetchContent_Declare(nlohmann_json
-  GIT_REPOSITORY https://github.com/nlohmann/json.git
-  GIT_TAG v3.11.3)
+  URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+  URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
+  DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
 set(JSON_BuildTests OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(nlohmann_json)
+
+# The git dependencies below use GIT_SHALLOW to skip the history. It needs a tag or
+# branch: stb is pinned to a bare commit, so it stays a full clone.
 
 # miniz — PyTorch zip reader. Amalgamated single-file lib.
 FetchContent_Declare(miniz
   GIT_REPOSITORY https://github.com/richgel999/miniz.git
-  GIT_TAG 3.0.2)
+  GIT_TAG 3.0.2
+  GIT_SHALLOW TRUE)
 set(BUILD_EXAMPLES OFF CACHE INTERNAL "")
 set(BUILD_TESTS OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(miniz)
@@ -132,7 +139,8 @@ option(NETVIS_ENABLE_WASM "Build the WASM (wasm3) plugin backend" ON)
 if(NETVIS_ENABLE_WASM)
   FetchContent_Declare(wasm3
     GIT_REPOSITORY https://github.com/wasm3/wasm3.git
-    GIT_TAG v0.5.0)
+    GIT_TAG v0.5.0
+    GIT_SHALLOW TRUE)
   # POPULATE ONLY — do NOT run wasm3's own CMakeLists (it pulls in uvwasi/WASI,
   # which we explicitly do NOT want: the sandbox must expose zero syscalls). We
   # compile only the interpreter core from source/*.c into our own static target.
@@ -173,7 +181,8 @@ endif()
 if(NETVIS_BUILD_TESTS)
   FetchContent_Declare(doctest
     GIT_REPOSITORY https://github.com/onqtam/doctest.git
-    GIT_TAG v2.4.11)
+    GIT_TAG v2.4.11
+    GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(doctest)
 endif()
 
@@ -236,7 +245,8 @@ if(NETVIS_BUILD_APP)
   # GLFW — windowing + input.
   FetchContent_Declare(glfw
     GIT_REPOSITORY https://github.com/glfw/glfw.git
-    GIT_TAG 3.4)
+    GIT_TAG 3.4
+    GIT_SHALLOW TRUE)
   set(GLFW_BUILD_EXAMPLES OFF CACHE INTERNAL "")
   set(GLFW_BUILD_TESTS OFF CACHE INTERNAL "")
   set(GLFW_BUILD_DOCS OFF CACHE INTERNAL "")
@@ -282,7 +292,8 @@ if(NETVIS_BUILD_APP)
   # Dear ImGui (docking branch) — panels, dialogs, and the ImDrawList canvas.
   FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG v1.92.8-docking)
+    GIT_TAG v1.92.8-docking
+    GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(imgui)
 
   add_library(imgui STATIC
@@ -301,7 +312,8 @@ if(NETVIS_BUILD_APP)
   # tinyfiledialogs — native open-file dialog (spec §8.7). C source.
   FetchContent_Declare(tinyfiledialogs
     GIT_REPOSITORY https://github.com/native-toolkit/tinyfiledialogs.git
-    GIT_TAG 2.9.3)
+    GIT_TAG 2.9.3
+    GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(tinyfiledialogs)
   add_library(tinyfiledialogs STATIC ${tinyfiledialogs_SOURCE_DIR}/tinyfiledialogs.c)
   target_include_directories(tinyfiledialogs PUBLIC ${tinyfiledialogs_SOURCE_DIR})
