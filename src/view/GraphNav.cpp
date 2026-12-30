@@ -21,6 +21,7 @@
 #include "engine/OpCategory.h"
 #include "engine/plugin/Registry.h"
 #include "view/App.h"
+#include "view/CategoryCue.h"  // #104: the non-colour cue, drawn on the swatch
 #include "view/CanvasInput.h"  // PinnedStripLayout, rect_contains (#158)
 #include "view/PanelHelpers.h"
 
@@ -28,11 +29,8 @@ namespace netvis {
 
 namespace {
 
-// Bound any transitive reachability / consumer scan so a pathological graph
-// can never blow the frame budget on the main thread.
 constexpr uint32_t kReachCap = 250000;
 
-// Op-category of a display node (leaf op, or a group's representative op).
 OpCategory category_for_display(ModelSession& s, uint32_t display_id) {
   const auto& disp = s.collapse().display_nodes();
   if (display_id >= disp.size()) return OpCategory::Other;
@@ -57,8 +55,6 @@ OpCategory category_for_display(ModelSession& s, uint32_t display_id) {
   return OpCategory::Other;
 }
 
-// Collect the IR node indices a display node stands for (a single leaf, or all
-// member nodes of a collapsed group).
 void ir_nodes_for_display(ModelSession& s, int32_t display_id,
                           std::vector<uint32_t>& out) {
   out.clear();
@@ -443,8 +439,6 @@ void nav_toggle_pin(App& app, uint32_t ir_node) {
 
 namespace {
 
-// The label a pin chip shows: the node's name, else its op type, else "node",
-// truncated so the strip stays readable.
 std::string pinned_chip_label(const ir::Model& m, const ir::Graph& g, uint32_t ir_node) {
   std::string label = "node";
   if (ir_node < g.nodes.size()) {
@@ -456,10 +450,6 @@ std::string pinned_chip_label(const ir::Model& m, const ir::Graph& g, uint32_t i
   return label;
 }
 
-// Walks the chips that fit on the strip, in draw order, calling
-// fn(ir_node, label, chip). Both the drawing and pinned_strip_hit() go through
-// this, so the rectangles a press is tested against are the ones drawn. Returns
-// false (and calls nothing) when there is nothing to draw.
 template <class Fn>
 bool for_each_pinned_chip(App& app, ImVec2 canvas_origin, ImVec2 canvas_size, Fn&& fn) {
   ViewState& vs = app.view();
@@ -630,7 +620,6 @@ void draw_legend_panel(App& app) {
   ImGui::TextDisabled("Click a category to show/hide it");
   ImGui::Separator();
 
-  const bool dark = vs.dark_theme;
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float sw = ImGui::GetTextLineHeight();  // swatch size
 
@@ -640,15 +629,24 @@ void draw_legend_panel(App& app) {
     bool visible = (nav.category_mask & bit) != 0u;
 
     ImGui::PushID(c);
-    // Color swatch.
+    // Color swatch, drawn with the category's cue so the legend shows the same
+    // encoding the canvas does (#104).
     ImVec2 p = ImGui::GetCursorScreenPos();
-    ImU32 col = App::category_color(cat, dark);
+    const CategoryStyle st = app.category_style_for(cat);
+    ImU32 col = st.color;
     if (!visible) col = (col & 0x00FFFFFFu) | 0x40000000u;  // faded when hidden
     dl->AddRectFilled(p, ImVec2(p.x + sw, p.y + sw), col, 3.0f);
+    if (st.pattern != CategoryPattern::Solid)
+      add_cue_rect(dl, p, ImVec2(p.x + sw, p.y + sw), col, 3.0f, st.pattern, 1.0f);
     ImGui::Dummy(ImVec2(sw + 6.0f, sw));
     ImGui::SameLine();
     // Clicking the row (Selectable spanning the label) toggles the category bit.
     if (ImGui::Selectable(category_name(cat), false)) nav.category_mask ^= bit;
+    // The cue's name, or the cue is undiscoverable (CategoryStyle.h).
+    if (st.pattern != CategoryPattern::Solid) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("(%s)", pattern_name(st.pattern));
+    }
     ImGui::PopID();
   }
 

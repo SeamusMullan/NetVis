@@ -19,26 +19,20 @@
 
 namespace netvis::plugin::wasm {
 
-// A WASM analysis pass: a .wasm image exporting `run() -> i32` (0 = ok). While it
-// runs, it may call the host imports (see WasmHost.cpp) to read the model/report
-// and emit metrics. Implements the frozen PassPlugin ABI.
-//
-// ABI NEGOTIATION. A pass module may export `netvis_pass_abi_version` ( () -> i32 ).
-// When it does, it must return kPassPluginAbiVersion: a module declaring any other
-// version is refused (run() yields no metrics, and api_version() reports the
-// declared version so the Registry drops it). When it does NOT, it is taken to be an
-// ABI v1 pass: the pass facet shipped in v0.6.0 before this export existed, and the
-// compatibility promise is that a plugin built against v1 keeps loading. That is the
-// one place the pass facet differs from the op and parser facets, which require the
-// export (they have no pre-negotiation plugins to protect). "Does not" means the
-// module has no such export: one that is present but fails (traps, will not compile,
-// runs out of the ABI probe's step budget) is refused, never taken for a v1 pass.
+/// A WASM analysis pass exporting `run() -> i32` (0 = ok); while it runs it may call
+/// the host imports to read the model and report and emit metrics. ABI: a module
+/// exporting netvis_pass_abi_version must return kPassPluginAbiVersion or be refused;
+/// no export means a v1 pass, still loaded, and a failing export is refused, never
+/// taken for v1. That tolerance is the one place the pass facet differs.
 class WasmPassPlugin final : public PassPlugin {
  public:
   WasmPassPlugin(std::string name, std::vector<uint8_t> image);
   std::string_view display_name() const override { return name_; }
+  /// Once over a whole model; the emitted metrics, empty on abstain.
   PassResult run(const ir::Model& model, uint32_t graph_index,
                  const CostReport& report) const override;
+  /// The version the module declared, so the Registry can drop a mismatch; 0 when
+  /// it cannot run here.
   uint32_t api_version() const override {
     return probe_.reported_version(kPassPluginAbiVersion);
   }

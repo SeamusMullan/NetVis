@@ -40,49 +40,52 @@
 
 namespace netvis::plugin::dsl {
 
-// A DSL value: an int64 that may be "unknown" (unresolved shape/attr, overflow,
-// div-0, or a negative feeding a nonnegative-required position).
+/// A DSL value: an int64 that may be "unknown" (unresolved shape/attr, overflow,
+/// div-0, or a negative feeding a nonnegative-required position).
 struct Val {
-  int64_t v = 0;
-  bool known = false;
+  int64_t v = 0;      ///< The integer, meaningful only when known.
+  bool known = false; ///< True when v holds a resolved value.
+  /// Wrap an integer as a known value.
   static Val of(int64_t x) { return {x, true}; }
+  /// Make the unknown value.
   static Val unknown() { return {}; }
 };
 
-// Compile limits (fatal-to-op, never a crash). Mirrors design Q2.
+/// Compile limits (fatal-to-op, never a crash). Mirrors design Q2.
 struct Limits {
-  int max_depth = 64;
-  int max_tokens = 4096;
-  size_t max_source = 16 * 1024;
+  int max_depth = 64;             ///< Maximum expression nesting depth.
+  int max_tokens = 4096;          ///< Maximum number of tokens in the source.
+  size_t max_source = 16 * 1024;  ///< Maximum source length in bytes.
 };
 
-// A compiled expression. Cheap to copy (shared AST). Evaluate against an OpContext
-// (for shape/attr reads) plus a variable environment (the [op.vars] bindings, and
-// intrinsics O/nin/nout). Never throws.
+/// A compiled expression. Cheap to copy (shared AST). Evaluate against an OpContext
+/// (for shape/attr reads) plus a variable environment (the [op.vars] bindings, and
+/// intrinsics O/nin/nout). Never throws.
 class Expr {
  public:
-  // Parse `src`. On any syntax error / limit breach, returns a null Expr and sets
-  // *err (if non-null) to a human message. A null Expr always evaluates to unknown.
+  /// Parse `src`. On any syntax error / limit breach, returns a null Expr and sets
+  /// *err (if non-null) to a human message. A null Expr always evaluates to unknown.
   static Expr compile(std::string_view src, const Limits& lim, std::string* err);
 
+  /// True when this Expr holds a compiled AST.
   bool valid() const { return root_ != nullptr; }
 
-  // Evaluate. `vars` maps a variable name to its already-evaluated Val (the loader
-  // evaluates [op.vars] in dependency order and passes them in). Unknown-contagious
-  // except through short-circuited ?: / && / ||.
+  /// Evaluate. `vars` maps a variable name to its already-evaluated Val (the loader
+  /// evaluates [op.vars] in dependency order and passes them in). Unknown-contagious
+  /// except through short-circuited ?: / && / ||.
   Val eval(const OpContext& ctx,
            const std::vector<std::pair<std::string, Val>>& vars) const;
 
-  // The set of identifiers this expression references (for the loader's var-DAG
-  // cycle check + evaluation ordering). Deduplicated.
+  /// The set of identifiers this expression references (for the loader's var-DAG
+  /// cycle check + evaluation ordering). Deduplicated.
   std::vector<std::string> referenced_vars() const;
 
-  // AST node — public so the (translation-unit-local) parser/evaluator can build
-  // and walk it; opaque to every other TU (they only ever hold an Expr).
+  /// AST node — public so the (translation-unit-local) parser/evaluator can build
+  /// and walk it; opaque to every other TU (they only ever hold an Expr).
   struct Node;
 
  private:
-  std::shared_ptr<const Node> root_;
+  std::shared_ptr<const Node> root_;  ///< Compiled AST root; null when invalid.
 };
 
 }  // namespace netvis::plugin::dsl

@@ -34,38 +34,39 @@ class ModelSession;  // engine/ModelSession.h
 // ViewApplyOutcome, view_file_outcome_text and view_load_toasts (what the user is told)
 // are core: engine/ViewFile.h.
 
+/// How far a view-file load has got.
 enum class ViewStep : uint8_t {
   Pending,  // waiting for the pool to go idle; call again next frame
-  Done,
+  Done,     ///< Every applicable part of the file has been applied.
   Aborted,  // the tab's model changed underneath; nothing further was applied
 };
 
+/// The state of one in-progress .netvis-view load.
 struct ViewFileApplier {
   enum class Phase : uint8_t { Agnostic, Dive, Specific, Done };
 
-  ViewFile file;
+  ViewFile file;  ///< The parsed file being applied.
   std::vector<std::string> notes;   // what was ignored and why (parse warnings first)
   uint64_t generation = 0;          // the session generation this load was started against
   bool has_model = false;           // session.model() != nullptr at creation
   bool same_model = false;          // the file's "model" is the live model (also resolved
                                     // against the file's own directory, see same_model_path)
-  Phase phase = Phase::Agnostic;
-  ViewApplyOutcome outcome = ViewApplyOutcome::NoModel;
+  Phase phase = Phase::Agnostic;  ///< The phase step_view_file is working in.
+  ViewApplyOutcome outcome = ViewApplyOutcome::NoModel;  ///< Load result.
 };
 
-// `notes` seeds ViewFileApplier::notes (typically the parse warnings).
+/// `notes` seeds ViewFileApplier::notes, typically the parse warnings.
 ViewFileApplier make_view_file_applier(const ViewFile& f, std::vector<std::string> notes,
                                        const ModelSession& s);
 
-// Advance the load as far as it can go. `jobs_idle` is the tab's JobSystem::idle(),
-// sampled by the caller AFTER session.update(). Main thread only.
+/// Advance the load as far as it can go. `jobs_idle` is the tab's JobSystem::idle(),
+/// sampled by the caller AFTER session.update(). Main thread only.
 ViewStep step_view_file(ViewFileApplier& a, ViewState& vs, ModelSession& s, bool jobs_idle);
 
-// The model-independent half: camera, toggles, edge routing, heatmap metric/scale,
-// the three filters and the navigation intent. Touches no session state, so it can
-// run at any time. (The filters are written WITHOUT their attr_filter_key, so the
-// Properties panel drops a restored attribute filter on the first node it draws;
-// the Specific phase pins it to the restored selection once that is known.)
+/// The model-independent half: camera, toggles, edge routing, heatmap metric/scale,
+/// filters and navigation intent; touches no session state, so it may run at any
+/// time. Filters are written WITHOUT their attr_filter_key, so the Properties panel
+/// drops a restored attribute filter until the Specific phase pins it.
 void apply_view_file_agnostic(const ViewFile& f, ViewState& vs);
 
 }  // namespace netvis

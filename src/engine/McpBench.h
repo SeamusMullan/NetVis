@@ -28,11 +28,13 @@
 
 namespace netvis {
 
-// True when argv selects the MCP footprint harness (`--bench-mcp`).
+/// True when argv selects the MCP footprint harness (`--bench-mcp`).
 bool wants_mcp_bench(int argc, char** argv);
 
-// Run the harness and return the JSON document. Writes its synthetic models
-// under the system temp directory and removes them before returning.
+/// Run the harness and return its JSON document.
+///
+/// Writes its synthetic models under the system temp directory and removes
+/// them before returning.
 Result<std::string> run_mcp_bench();
 
 }  // namespace netvis

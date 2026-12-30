@@ -15,6 +15,7 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "engine/LayoutEngine.h"
 #include "view/App.h"
+#include "view/CategoryCue.h"  // #104: draws the non-colour category cue
 #include "view/CostPanel.h"
 
 #include <algorithm>
@@ -44,12 +45,6 @@ namespace netvis {
 
 namespace {
 
-// Per-display-node readability classification for the "hide constant edges"
-// toggle (Feature 2). Recomputed only when the session (generation / graph /
-// collapse) changes — NOT every frame. is_const_source[i] marks a leaf display
-// node that is a constant/initializer source (inputs.count==0 or op categorizes
-// to OpCategory::Tensor); const_badge[i] counts a consumer's hidden constant/
-// initializer inputs (for the "+N" badge).
 struct ReadabilityCache {
   uint64_t key_generation = UINT64_MAX;
   uint32_t key_graph = UINT32_MAX;
@@ -65,7 +60,6 @@ struct ReadabilityCache {
 // layout had not treated as a constant. It lives in engine/LayoutEngine.h now;
 // this file just calls it.
 
-// Recompute the readability cache if the session key changed. Returns it.
 const ReadabilityCache& readability_cache(App& app) {
   static ReadabilityCache cache;
   ModelSession& s = app.session();
@@ -132,10 +126,6 @@ const ReadabilityCache& readability_cache(App& app) {
   return cache;
 }
 
-// #20 depth-ruler cache: per-Sugiyama-layer world-space vertical extents [lo,hi].
-// These are a pure function of the published layout (independent of the camera),
-// so we rebuild them ONLY when a new layout is published — keyed by the layout's
-// structure+collapse hashes — rather than re-scanning all boxes every frame.
 struct LayerBandCache {
   uint64_t key_structure = UINT64_MAX;
   uint64_t key_collapse = UINT64_MAX;
@@ -166,11 +156,6 @@ const LayerBandCache& layer_band_cache(const LayoutResult& layout) {
   return cache;
 }
 
-// #14 critical-path cache: the set of DISPLAY nodes on the heaviest cumulative-
-// FLOP chain source→sink. Computed from the cost report's per-node FLOPs as edge
-// weights over the graph adjacency (longest_cost_path), then mapped IR→display.
-// Rebuilt only when the session key or the report identity changes — not per
-// frame. `on[display_id] != 0` => draw a glow.
 struct CriticalPathCache {
   uint64_t key_generation = UINT64_MAX;
   uint32_t key_graph = UINT32_MAX;
@@ -234,40 +219,29 @@ const CriticalPathCache& critical_path_cache(App& app, const CostReport* report,
   return cache;
 }
 
-// Badge glyph size tracks zoom like the node label text (clamped).
 float text_px_for_badge(float zoom) {
   return std::clamp(11.0f * zoom, 11.0f * 0.5f, 11.0f * 3.0f);
 }
 
-// Apply an alpha multiplier to a packed color (for nav "dim" de-emphasis).
 ImU32 with_alpha_mul(ImU32 col, float mul) {
   ImVec4 c = ImGui::ColorConvertU32ToFloat4(col);
   c.w *= mul;
   return ImGui::ColorConvertFloat4ToU32(c);
 }
 
-// LOD zoom thresholds (spec §8.1). Above kFull we draw the full node with two
-// text lines + edge labels; between kMid..kFull just the op_type; between
-// kFlat..kMid a flat rect with no text; below kBlob one blob per collapse group.
-constexpr float kZoomFull = 0.70f;
-constexpr float kZoomMid = 0.30f;
-constexpr float kZoomFlat = 0.08f;
+constexpr float kZoomFull = 0.70f;   ///< full node: labels + edge labels
+constexpr float kZoomMid = 0.30f;    ///< op_type text only
+constexpr float kZoomFlat = 0.08f;   ///< flat rect, no text
 // kMinZoom / kMaxZoom come from view/CanvasInput.h (via App.h) since #158; a
 // local copy here would be ambiguous with netvis::kMinZoom.
 
-// Smooth ease-in-out for the fly-to animation.
 float ease(float t) { return t * t * (3.0f - 2.0f * t); }
 
-// True if world-space AABB [amin,amax] intersects [bmin,bmax].
 bool aabb_overlap(ImVec2 amin, ImVec2 amax, ImVec2 bmin, ImVec2 bmax) {
   return amin.x <= bmax.x && amax.x >= bmin.x && amin.y <= bmax.y &&
          amax.y >= bmin.y;
 }
 
-// Squared distance from `p` to the cubic bezier (p0..p3), via ImGui's
-// closest-point helper (samples `steps` segments). Used by the #18 edge-hover
-// hit-test; only called for visible edges when the tooltip is enabled and no node
-// is under the cursor.
 float dist_sq_point_bezier(ImVec2 p, ImVec2 p0, ImVec2 p1, ImVec2 p2, ImVec2 p3,
                            int steps) {
   ImVec2 c = ImBezierCubicClosestPoint(p0, p1, p2, p3, p, steps);
@@ -275,7 +249,6 @@ float dist_sq_point_bezier(ImVec2 p, ImVec2 p0, ImVec2 p1, ImVec2 p2, ImVec2 p3,
   return dx * dx + dy * dy;
 }
 
-// Blend two packed colors by t in [0,1].
 ImU32 lerp_col(ImU32 a, ImU32 b, float t) {
   ImVec4 ca = ImGui::ColorConvertU32ToFloat4(a);
   ImVec4 cb = ImGui::ColorConvertU32ToFloat4(b);
@@ -284,30 +257,8 @@ ImU32 lerp_col(ImU32 a, ImU32 b, float t) {
   return ImGui::ColorConvertFloat4ToU32(r);
 }
 
-// An empty label whose data() is never null, so `%.*s` and ImGui's begin/end
-// AddText overload stay well-defined for a node with no resolvable text.
 constexpr std::string_view kEmptyLabel{""};
 
-// Resolve the two label lines + op category for one display node.
-//
-// #99: this used to be `NodeLabel label_for()` returning two std::strings BY
-// VALUE, called for every VISIBLE node at BOTH LOD tiers — two heap allocations
-// per visible node per frame, and by far the largest per-frame allocation source
-// in the canvas. Nothing here needs to OWN bytes:
-//   * a leaf's op_type/name already live in the model's StringArena, whose
-//     backing std::deque keeps element addresses stable across growth
-//     (core/StringArena.h), so a view into it is as good as a copy;
-//   * a collapsed group's label is a std::string owned by the CollapseTree, alive
-//     as long as the display list we just read it from;
-//   * the only line we SYNTHESIZE — "xN" for a group's instance count — is
-//     printed into `scratch`, a buffer inside the caller's own NodeLabel.
-//
-// LIFETIME: the views are valid until the next fill_label() on this NodeLabel,
-// and only while the model / collapse tree that produced them is alive. Every
-// call site below uses one stack NodeLabel reused across a draw loop and never
-// stores it, so a view cannot outlive its source. Copying is deleted rather than
-// merely discouraged: `secondary` may point into `scratch`, so a copy would
-// silently alias the ORIGINAL's buffer.
 struct NodeLabel {
   std::string_view primary = kEmptyLabel;
   std::string_view secondary = kEmptyLabel;
@@ -367,25 +318,6 @@ void fill_label(const App& app, uint32_t display_id, NodeLabel& out) {
   if (out.primary.empty()) out.primary = "node";
 }
 
-// #99: the canvas's viewport index, so the hit-test / edge draw / node draw are
-// O(visible) instead of O(total). The grid is a pure function of the published
-// LayoutResult, so it is rebuilt only when that layout changes — never per frame.
-//
-// KEYING. A LayoutResult is reachable only through ModelSession::layout(), and
-// this cache is a process-global static shared by every tab, so its key must
-// separate two DIFFERENT tabs' layouts as reliably as two successive layouts of
-// one tab. (structure_hash, collapse_hash) alone does NOT: open one file in two
-// tabs and both layouts hash identically, so a hash-only key would serve tab A's
-// grid for tab B's boxes — the same collision per-tab JobSystems already inflict
-// on generation counters. The layout POINTER alone does not either: layout_ is a
-// unique_ptr a re-layout replaces, and the allocator may hand the replacement the
-// address the old one just freed. The key is therefore pointer AND both hashes
-// AND both container sizes. Matching all five requires the previous layout to be
-// destroyed and the new one to describe the same graph at the same collapse state
-// with identical box/edge counts — and layout being deterministic in its inputs,
-// that is the same drawing, so the grid is correct for it either way.
-// indexed_boxes()/indexed_edges() are re-checked on every hit as a final backstop
-// against ever indexing an array the grid was not built for.
 struct CanvasIndexCache {
   SpatialIndex index;
   const LayoutResult* key_layout = nullptr;
@@ -416,16 +348,6 @@ const SpatialIndex& canvas_index(const LayoutResult& layout) {
   return c.index;
 }
 
-// Candidate list 0..n-1 — every item, which is exactly what the pre-#99 loops
-// walked. Used when the grid cannot help (see kIndexAreaFraction) or reports
-// !valid() on a degenerate zero-extent layout.
-//
-// The contents are a pure function of n, and n changes only when a new layout is
-// published, so a list that is ALREADY 0..n-1 is left alone: the steady state is
-// one size compare, not another 400 KB of stores per frame at the 100k rung. The
-// size + last-element test is conclusive because the vector only ever holds
-// ascending de-duplicated indices below n — n of those with max n-1 can only be
-// the full run.
 void fill_all_indices(std::vector<uint32_t>& out, size_t n) {
   if (out.size() == n &&
       (n == 0 || out.back() == static_cast<uint32_t>(n - 1)))
@@ -434,22 +356,6 @@ void fill_all_indices(std::vector<uint32_t>& out, size_t n) {
   for (size_t i = 0; i < n; ++i) out[i] = static_cast<uint32_t>(i);
 }
 
-// #99: the search-hit pulse used to LINEAR-SCAN every box every frame — building
-// a NodeLabel, i.e. allocating, per box — purely to locate ONE box, and to re-run
-// the whole fuzzy query over every search entry alongside it. Both are pure
-// functions of (query, active result, search index, layout), none of which
-// changes per frame, so the RESOLVED box is cached instead and the steady-state
-// cost drops to a key comparison.
-//
-// Keyed on the search index's entries pointer + count (a rebuild replaces that
-// vector) plus the same layout identity canvas_index() uses, for the same
-// anti-collision reason — AND on the LIVE collapse hash, because the resolution
-// walks the current display list, which toggle_group() rebuilds immediately
-// while the matching layout is still being computed on a worker. `box` is the
-// index into layout.boxes of the first match in ASCENDING order — the one the
-// old loop's `break` picked — or -1 for "this target has no box in this layout"
-// (it is inside a collapsed group, say), a result worth caching so a miss does
-// not re-scan every frame either.
 struct SearchPulseCache {
   const void* key_entries = nullptr;
   size_t key_entry_count = 0;
@@ -534,9 +440,13 @@ void draw_graph_canvas(App& app) {
   }
   ImGui::Begin("Graph", nullptr, graph_flags);
   // Single child region: everything below is manual ImDrawList output.
+  // NoNav: the canvas has its own keyboard handling (arrows pan, F fits, Home
+  // resets), so ImGui's keyboard navigation must not focus its one invisible
+  // button and move the nav cursor around while the user pans (#104).
   ImGui::BeginChild("canvas", ImVec2(0, 0), ImGuiChildFlags_None,
                     ImGuiWindowFlags_NoScrollbar |
-                        ImGuiWindowFlags_NoScrollWithMouse);
+                        ImGuiWindowFlags_NoScrollWithMouse |
+                        ImGuiWindowFlags_NoNav);
 
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 origin = ImGui::GetCursorScreenPos();  // canvas top-left (screen)
@@ -1027,7 +937,9 @@ void draw_graph_canvas(App& app) {
           ImVec2((bmin.x + bmax.x) * 0.5f, (bmin.y + bmax.y) * 0.5f));
       float r = std::max(2.0f, 0.25f * b.size.x * zoom);
       // Diff overlay overrides the category color at the low-LOD blob site.
-      ImU32 blob = App::category_color(lab.cat, dark);
+      // #104: the blob reads the LIVE style, so accessible mode's palette
+      // reaches the lowest LOD too (the cue itself is invisible at blob size).
+      ImU32 blob = app.category_style_for(lab.cat).color;
       // Diff overlay wins; else cost heatmap; else category color.
       DiffTint tint = diff_tint_for_display(app, static_cast<int32_t>(b.display_id));
       if (tint.active) {
@@ -1055,7 +967,10 @@ void draw_graph_canvas(App& app) {
       const bool hovered = hover_box == static_cast<int32_t>(b.display_id);
       const bool dimmed = nav_dim(b.display_id);
       fill_label(app, b.display_id, lab);
-      ImU32 header = App::category_color(lab.cat, dark);
+      // #104: the live style, not the fixed palette — accessible mode swaps the
+      // colour AND the border cue, and the cue is drawn below with the outline.
+      const CategoryStyle style = app.category_style_for(lab.cat);
+      ImU32 header = style.color;
       // Diff overlay wins; else cost heatmap; else category color.
       DiffTint tint = diff_tint_for_display(app, static_cast<int32_t>(b.display_id));
       if (tint.active) {
@@ -1095,7 +1010,7 @@ void draw_graph_canvas(App& app) {
       if (zoom < kZoomMid) {
         // Flat rect, no text.
         dl->AddRectFilled(smin, smax, body, 3.0f);
-        dl->AddRect(smin, smax, header, 3.0f, 0, 2.0f);
+        add_cue_rect(dl, smin, smax, header, 3.0f, style.pattern, 2.0f);
       } else {
         // Rounded rect body + colored header strip.
         const float rounding = 5.0f;
@@ -1104,7 +1019,13 @@ void draw_graph_canvas(App& app) {
         ImVec2 hmax(smax.x, smin.y + header_h);
         dl->AddRectFilled(smin, hmax, header, rounding,
                           ImDrawFlags_RoundCornersTop);
-        dl->AddRect(smin, smax, col_border, rounding, 0, 1.0f);
+        // #104: the cue must be legible, so a non-solid pattern is stroked in
+        // the category colour rather than the theme's neutral border. A dark
+        // grey dash on a dark body is invisible, which would make accessible
+        // mode look enabled while encoding nothing.
+        const bool cued = style.pattern != CategoryPattern::Solid;
+        add_cue_rect(dl, smin, smax, cued ? header : col_border, rounding,
+                     style.pattern, cued ? 1.5f : 1.0f);
 
         // Text. High LOD draws both lines; mid LOD op_type only. Label sizes
         // scale WITH zoom so text tracks the node box — the world-space node

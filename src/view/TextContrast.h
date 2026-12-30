@@ -31,36 +31,32 @@
 
 namespace netvis {
 
-// Relative luminance per WCAG 2.x, from a packed colour's RGB. Alpha is IGNORED
-// rather than premultiplied: a translucent colour has no luminance of its own,
-// only the composite does, so callers must run composite_over() first. Range
-// [0,1]; sRGB in, linear out.
+/// Relative luminance per WCAG 2.x, from a packed colour's RGB, in [0,1]; sRGB in,
+/// linear out. Alpha is ignored rather than premultiplied, since a translucent
+/// colour has no luminance of its own — run composite_over() first.
 double relative_luminance(uint32_t rgba);
 
-// WCAG 2.x contrast ratio between two OPAQUE colours, in [1.0, 21.0]. Symmetric.
+/// WCAG 2.x contrast ratio between two OPAQUE colours, in [1.0, 21.0]. Symmetric.
 double contrast_ratio(uint32_t a, uint32_t b);
 
-// Source-over blend of `fg` (using its own alpha) onto `bg`, returning an opaque
-// colour. Done on the 8-bit sRGB values with no linearization because that is
-// what the GPU actually does with these draw commands — computing the "correct"
-// linear blend here would report a contrast the user never sees.
+/// Source-over blend of `fg` (by its own alpha) onto `bg`, returning an opaque
+/// colour. Blends the 8-bit sRGB values with no linearization, because that is what
+/// the GPU does with these draw commands: a "correct" linear blend would report a
+/// contrast the user never sees.
 uint32_t composite_over(uint32_t fg, uint32_t bg);
 
-// The only two label colours. See the header comment for why nothing softer.
+/// The only two label colours. See the header comment for why nothing softer.
 constexpr uint32_t kLabelBlack = 0xFF000000u;  // IM_COL32(0,0,0,255)
 constexpr uint32_t kLabelWhite = 0xFFFFFFFFu;  // IM_COL32(255,255,255,255)
 
-// The label colour for text drawn on `fill`, which may be translucent (a
-// nav-dimmed node header) and is therefore composited over `background` first —
-// the dim multiplier changes the effective fill, so a colour chosen against the
-// unblended header can be the wrong one on a dimmed node.
+/// The label colour for text on `fill`, which may be translucent (a dimmed node
+/// header) and is composited over `background` first — dimming changes the
+/// effective fill, so a colour picked against the unblended header can be wrong.
 uint32_t readable_label_color(uint32_t fill, uint32_t background);
 
-// The ratio readable_label_color() achieves for the same arguments. Exists so
-// tests can assert the number rather than re-deriving it, and so a future caller
-// can decide to fall back (e.g. draw a plate behind the text) when the fill is
-// one AA cannot reach — nothing needs that today, because pure black/white
-// always reaches it.
+/// The ratio readable_label_color() achieves for the same arguments, so tests can
+/// assert the number and a future caller could fall back to a plate behind the text
+/// if a fill ever fell below AA.
 double readable_label_contrast(uint32_t fill, uint32_t background);
 
 }  // namespace netvis

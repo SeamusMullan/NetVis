@@ -21,7 +21,6 @@ namespace netvis {
 
 namespace {
 
-// Escape the five XML text characters so a node name can't break the SVG.
 std::string xml_escape(std::string_view s) {
   std::string out;
   out.reserve(s.size());
@@ -38,7 +37,6 @@ std::string xml_escape(std::string_view s) {
   return out;
 }
 
-// "#rrggbb" for a packed ImU32 (ignores alpha — SVG fills are opaque here).
 std::string hex_color(ImU32 c) {
   unsigned r = (c >> IM_COL32_R_SHIFT) & 0xFF;
   unsigned g = (c >> IM_COL32_G_SHIFT) & 0xFF;
@@ -127,15 +125,33 @@ void App::export_view_svg(const std::string& path) {
         cat = plugin::resolve_category(*model, model->graphs[gi], node);
       }
     }
-    const std::string header = hex_color(App::category_color(cat, dark));
+    // #104: the live style, so an accessible-palette export matches the canvas
+    // rather than silently falling back to the fixed palette.
+    const CategoryStyle st = category_style_for(cat);
+    const std::string header = hex_color(st.color);
+    // The non-colour cue becomes a stroke pattern: SVG can carry it, so the
+    // exported file keeps the same encoding the window shows.
+    const char* dash = "";
+    if (st.pattern == CategoryPattern::Dotted)
+      dash = " stroke-dasharray=\"2 3\"";
+    else if (st.pattern == CategoryPattern::Dashed)
+      dash = " stroke-dasharray=\"6 4\"";
     const float hdr_h = b.size.y < 40.0f ? b.size.y * 0.4f : 16.0f;
 
     // Body.
     std::snprintf(buf, sizeof(buf),
                   "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" "
-                  "rx=\"4\" fill=\"%s\" stroke=\"%s\" stroke-width=\"1\"/>\n",
-                  b.pos.x, b.pos.y, b.size.x, b.size.y, body_fill, border);
+                  "rx=\"4\" fill=\"%s\" stroke=\"%s\" stroke-width=\"1\"%s/>\n",
+                  b.pos.x, b.pos.y, b.size.x, b.size.y, body_fill, border, dash);
     svg += buf;
+    if (st.pattern == CategoryPattern::DoubleLine) {
+      std::snprintf(buf, sizeof(buf),
+                    "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" "
+                    "rx=\"3\" fill=\"none\" stroke=\"%s\" stroke-width=\"1\"/>\n",
+                    b.pos.x + 2.0f, b.pos.y + 2.0f, b.size.x - 4.0f,
+                    b.size.y - 4.0f, border);
+      svg += buf;
+    }
     // Header strip.
     std::snprintf(buf, sizeof(buf),
                   "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" "

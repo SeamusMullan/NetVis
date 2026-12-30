@@ -6,6 +6,7 @@
 // would dominate parse time and thrash caches. SmallVec<T,N> stores up to N
 // elements inline and only spills to the heap beyond that, so the common case is
 // allocation-free (spec §3.2 uses SmallVec<int64_t,6> for shapes).
+
 #pragma once
 
 #include <algorithm>
@@ -17,6 +18,10 @@
 
 namespace netvis {
 
+/// Vector that stores up to N elements inline and spills beyond that, so a shape
+/// of N or fewer dims costs no allocation. Same interface as std::vector; the
+/// inline buffer is part of the object, so a moved-from SmallVec is empty and
+/// usable, and `data()` stays valid only until the next growth.
 template <typename T, size_t N>
 class SmallVec {
  public:
@@ -32,6 +37,7 @@ class SmallVec {
     for (size_t i = 0; i < other.size_; ++i) push_back(other[i]);
   }
 
+  /// A heap buffer is stolen rather than copied; `other` is left empty.
   SmallVec(SmallVec&& other) noexcept { move_from(std::move(other)); }
 
   SmallVec& operator=(const SmallVec& other) {
@@ -64,16 +70,19 @@ class SmallVec {
     ++size_;
   }
 
+  /// Never shrinks.
   void reserve(size_t n) {
     if (n > cap_) grow(n);
   }
 
+  /// Appends copies of `fill` when growing, destroys the tail when shrinking.
   void resize(size_t n, const T& fill = T{}) {
     if (n > cap_) grow(n);
     while (size_ < n) push_back(fill);
     while (size_ > n) { data_[--size_].~T(); }
   }
 
+  /// Destroys all elements, keeping the buffer.
   void clear() {
     for (size_t i = 0; i < size_; ++i) data_[i].~T();
     size_ = 0;
@@ -92,9 +101,12 @@ class SmallVec {
   T* data() { return data_; }
   const T* data() const { return data_; }
 
+  /// Undefined when empty.
   T& back() { return data_[size_ - 1]; }
+  /// Undefined when empty.
   const T& back() const { return data_[size_ - 1]; }
 
+  /// Element-wise equality, in order.
   bool operator==(const SmallVec& o) const {
     if (size_ != o.size_) return false;
     for (size_t i = 0; i < size_; ++i)

@@ -21,90 +21,85 @@
 
 namespace netvis {
 
-// A detected repeated group: a set of node-index members that share a
-// structural fingerprint / name-prefix pattern, with `instances` repeats.
+/// A detected repeated group: node-index members sharing a structural fingerprint
+/// or name-prefix pattern, repeated `instances` times.
 struct CollapseGroup {
-  std::string label;                 // e.g. "DecoderBlock"
-  uint32_t instances = 0;            // N in "×N"
-  std::vector<uint32_t> member_nodes;// all IR node indices covered by the group
-  // Nodes of a single representative instance, for incremental expand layout.
+  std::string label;  // e.g. "DecoderBlock"
+  uint32_t instances = 0;  // N in "×N"
+  std::vector<uint32_t> member_nodes;  // every IR node index the group covers
+  /// One representative instance, for incremental expand layout.
   std::vector<uint32_t> representative_nodes;
   uint64_t fingerprint = 0;
 };
 
-// One entry in the flattened display list the canvas/layout consume.
+/// One entry in the flattened display list the canvas and layout consume.
 struct DisplayNode {
   bool is_group = false;
-  uint32_t group_index = UINT32_MAX; // into CollapseTree::groups if is_group
-  uint32_t ir_node = UINT32_MAX;     // into Graph::nodes if leaf
-  bool expanded = false;             // groups only
+  uint32_t group_index = UINT32_MAX;  // into CollapseTree::groups if is_group
+  uint32_t ir_node = UINT32_MAX;      // into Graph::nodes if leaf
+  bool expanded = false;              // groups only
 };
 
+/// Detects repeated blocks in one graph and owns the expand/collapse state that
+/// flattens them into the display node list layout and canvas consume.
 class CollapseTree {
  public:
-  // Build groups for one graph. Deterministic: same graph -> same grouping.
+  /// Build groups for one graph. Deterministic: the same graph groups the same way.
   void build(const ir::Model& model, uint32_t graph_index);
 
+  /// Groups detected by the last build(), in detection order.
   const std::vector<CollapseGroup>& groups() const { return groups_; }
 
-  // The current display-node list given the expand/collapse state.
+  /// The display-node list for the current expand/collapse state, one entry per
+  /// visible box.
   const std::vector<DisplayNode>& display_nodes() const { return display_; }
 
-  // Toggle a group's expansion and rebuild the display list. Returns true if the
-  // display list changed (view should request a re-layout of the region).
+  /// Toggle one group and rebuild the display list. True when the list changed, so
+  /// the view knows to request a re-layout of the region.
   bool toggle_group(uint32_t group_index);
 
-  // #21: global collapse/expand. collapse_all() collapses EVERY detected group;
-  // expand_all() expands them all (the default post-build state). Rebuilds the
-  // display list. Returns true if the display list actually changed (so the view
-  // knows to request a re-layout) — false if already in that state or no groups
-  // exist. Groups are FLAT (not nested), so "expand to depth N" degenerates to
-  // expand_all here; reading graph DEPTH at a glance is the layer-band ruler
-  // (#20), a view overlay over NodeBox::layer, not a collapse operation.
+  /// Collapse every detected group. True when the display list actually changed, so
+  /// the view re-lays out; false if already collapsed or there are no groups. Groups
+  /// are flat, not nested, so there is no "expand to depth N".
   bool collapse_all();
+  /// Expand every detected group; the default post-build state. True when the
+  /// display list changed.
   bool expand_all();
 
-  // v0.9.4 (#103 session restore, #106 undo/redo): capture and restore the exact
-  // expand/collapse configuration.
-  //
-  // collapse_hash() is a FINGERPRINT, not state — it can say two configurations
-  // differ but cannot reconstruct either, so it is useless for restoring one.
-  // Replaying toggle_group() calls would need the caller to know the current
-  // state per group anyway, and would rebuild the display list once per toggle.
-  //
-  // The snapshot is only meaningful for the SAME build(): group indices are
-  // assigned during detection, so a snapshot taken against one model must not be
-  // applied to another. set_expanded() therefore rejects a size mismatch rather
-  // than silently applying a partial state — restoring a stale snapshot would
-  // collapse arbitrary unrelated groups.
+  /// Per-group expanded flags, one entry per group.
+  ///
+  /// A snapshot is only meaningful for the same build(): group indices are assigned
+  /// during detection, so one taken against a different model must not be applied.
   const std::vector<bool>& expanded_state() const { return expanded_; }
 
-  // Returns false (and changes nothing) when `state` does not match groups()
-  // one-for-one. Rebuilds the display list once, not once per group.
+  /// False, changing nothing, when `state` does not match groups() one-for-one;
+  /// restoring a stale snapshot would collapse arbitrary unrelated groups. Rebuilds
+  /// the display list once, not once per group.
   bool set_expanded_state(const std::vector<bool>& state);
 
-  // Hash of the current collapse state (which groups are expanded) — part of the
-  // layout cache key (spec §7.2.7).
+  /// Hash of which groups are expanded — half of the layout cache key. A
+  /// fingerprint, not state: it can tell two configurations apart but cannot
+  /// reconstruct either.
   uint64_t collapse_hash() const;
 
-  // Structural hash of the graph (independent of collapse state) — the other
-  // half of the cache key.
+  /// Structural hash of the graph, independent of collapse state — the other half of
+  /// the cache key.
   uint64_t structure_hash() const { return structure_hash_; }
 
  private:
   std::vector<CollapseGroup> groups_;
   std::vector<DisplayNode> display_;
-  std::vector<bool> expanded_;       // per group
+  std::vector<bool> expanded_;  // per group
   uint64_t structure_hash_ = 0;
 
   void rebuild_display(const ir::Graph& g);
-  // Non-owning: valid only during build()/rebuild_display() calls.
-  const ir::Model* model_ = nullptr;
+  const ir::Model* model_ = nullptr;  // non-owning: valid only during a rebuild
   uint32_t graph_index_ = 0;
 };
 
-// Structural fingerprint of a single node (spec §7.1.1): hash of op_type,
-// attribute names+values (excluding node/doc names), and input/output arity.
+/// Structural fingerprint of a single node: a hash of op_type, attribute
+/// names+values (node and doc names excluded) and input/output arity, so it is
+/// independent of names and weights.
 uint64_t node_fingerprint(const ir::Model& model, const ir::Graph& g,
                           const ir::Node& n);
 

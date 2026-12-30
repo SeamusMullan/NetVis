@@ -15,18 +15,18 @@
 
 namespace netvis {
 
-// Returns the platform cache directory: %LOCALAPPDATA%/NetVis/cache on Windows,
-// $XDG_CACHE_HOME/netvis or ~/.cache/netvis on Linux, ~/Library/Caches/NetVis on
-// macOS. Created on first use.
+/// The platform cache directory (%LOCALAPPDATA%/NetVis/cache,
+/// $XDG_CACHE_HOME/netvis or ~/.cache/netvis, ~/Library/Caches/NetVis), created on
+/// first use.
 std::string layout_cache_dir();
 
-// Load a cached layout for (structure_hash, collapse_hash). Returns an error if
-// absent or the cache file is stale/corrupt (caller then recomputes).
+/// Load the layout cached for (structure_hash, collapse_hash). An error when the
+/// entry is absent or the file is stale/corrupt, and the caller then recomputes.
 Result<LayoutResult> load_cached_layout(uint64_t structure_hash,
                                         uint64_t collapse_hash);
 
-// Persist a layout. Best-effort: a write failure is non-fatal (returns error but
-// the app keeps working with the in-memory layout).
+/// Persist a layout; its hashes form the cache key. Best-effort: a write failure is
+/// non-fatal and the app keeps working with the in-memory layout.
 Result<bool> store_cached_layout(const LayoutResult& layout);
 
 }  // namespace netvis

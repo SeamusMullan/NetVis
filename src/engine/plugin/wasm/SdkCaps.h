@@ -27,13 +27,21 @@
 namespace netvis::plugin::wasm::caps {
 
 // Parser facet marshalling caps (every guest-supplied count is bounded by these).
+/// Bytes of the file head the parser sniff window may read.
 inline constexpr int64_t kSniffHead = NV_SNIFF_HEAD;
+/// Bytes of the file tail the parser sniff window may read.
 inline constexpr int64_t kSniffTail = NV_SNIFF_TAIL;
+/// Largest byte count one host_read_range call may return.
 inline constexpr int32_t kReadChunkCap = NV_READ_CHUNK_CAP;
+/// Highest tensor rank a guest may marshal.
 inline constexpr int32_t kMaxRank = NV_MAX_RANK;
+/// Most inputs plus outputs one node may declare.
 inline constexpr int32_t kMaxNodeIO = NV_MAX_NODE_IO;
+/// Most ints one attribute array may hold.
 inline constexpr int32_t kMaxAttrLen = NV_MAX_ATTR_LEN;
+/// Longest interned string a guest may supply, in bytes.
 inline constexpr int32_t kMaxInternLen = NV_MAX_INTERN_LEN;
+/// Longest error message a guest may return, in bytes.
 inline constexpr int32_t kErrMsgMax = NV_ERR_MSG_MAX;
 
 // The ceiling on a sandbox budget: SandboxLimits' defaults ARE the SDK's promise.
@@ -42,8 +50,9 @@ static_assert(SandboxLimits{}.max_memory_pages == NV_MAX_MEMORY_PAGES,
 static_assert(SandboxLimits{}.max_steps == NV_MAX_STEPS,
               "SandboxLimits::max_steps drifted from NV_MAX_STEPS");
 
-// A facet may be granted LESS than the ceiling, never more.
+/// A facet may be granted LESS than the ceiling, never more.
 inline constexpr uint32_t kCeilingPages = NV_MAX_MEMORY_PAGES;
+/// Hard ceiling on the sandbox steps a facet may be granted.
 inline constexpr uint64_t kCeilingSteps = NV_MAX_STEPS;
 
 }  // namespace netvis::plugin::wasm::caps

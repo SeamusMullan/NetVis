@@ -13,20 +13,14 @@
 
 namespace netvis {
 
-// Returns false when the text nests more than `max_depth` objects/arrays deep.
-// Brackets inside string literals (including after an escaped quote) do not
-// count, and an unbalanced closer never drives the depth negative. This is a
-// cheap pre-filter, not a validator: malformed JSON that passes it is still
-// rejected by the real parser afterwards.
-//
-// `allow_comments` MUST match how the text is parsed. A caller that parses with
-// nlohmann's `ignore_comments = true` (the plugin manifests) has to pass true: the
-// parser then skips `// ...` (to the end of the line) and `/* ... */`, and so must
-// this scan, or a quote inside a comment flips it into string mode and the real
-// brackets after it are never counted (a deep document then passes this check and
-// can overflow the stack in any recursive operation on the parsed value). A caller
-// whose parser rejects comments (the .netvis-view reader) leaves it false: the text
-// is then refused at the first `/` anyway, so how it is scanned does not matter.
+/// False when the text nests more than `max_depth` objects/arrays deep. Brackets
+/// inside string literals do not count and an unbalanced closer never drives the
+/// depth negative; this is a cheap pre-filter, not a validator.
+///
+/// `allow_comments` MUST match how the text is parsed. A caller using nlohmann's
+/// `ignore_comments = true` must pass true: a quote inside a comment would otherwise
+/// flip this scan into string mode, so the real brackets after it go uncounted and a
+/// deep document passes here to overflow the stack later.
 inline bool json_nesting_ok(std::string_view text, int max_depth, bool allow_comments = false) {
   int depth = 0;
   bool in_str = false, esc = false;

@@ -33,31 +33,31 @@
 
 namespace netvis::hdf5 {
 
-// One discovered dataset. `file_offset` is ABSOLUTE into the outer memory-mapped
-// file (see walk()'s base_file_offset); UINT64_MAX when the payload is not
-// linearly addressable (chunked, external, or undefined-address).
+/// One discovered dataset.
+///
+/// `file_offset` is ABSOLUTE into the outer memory-mapped file; UINT64_MAX when the
+/// payload is not linearly addressable (chunked, external or undefined-address).
 struct Dataset {
   std::string name;                    // group-path-joined, '/'-separated
   ir::DType dtype = ir::DType::Unknown;
   std::vector<int64_t> shape;          // -1 for unlimited/max dims
-  uint64_t file_offset = UINT64_MAX;
-  uint64_t byte_len = 0;
-  bool chunked = false;                // true -> payload not linearly addressable
+  uint64_t file_offset = UINT64_MAX;   // absolute offset, or UINT64_MAX
+  uint64_t byte_len = 0;               // payload size in bytes
+  bool chunked = false;                // payload not linearly addressable
 };
 
-// The result of a bounded structural walk. Always returned (never throws); on
-// malformed input `datasets` may be empty and `notes` explains what was skipped.
 struct WalkResult {
   std::vector<Dataset> datasets;
   std::vector<std::string> notes;      // honest limitations encountered
   bool superblock_found = false;
 };
 
-// Walk the HDF5 structure in the byte range [data, data+size). `base_file_offset`
-// is the offset of THIS range within the outer memory-mapped file (0 for a raw
-// .h5; the ZIP entry payload offset for an embedded model.weights.h5). It is
-// added to every recorded dataset file_offset so refs are absolute into the
-// outer mmap. Structure-only, bounded, cycle-guarded; never reads payload bytes.
+/// Walk the HDF5 structure in [data, data+size); always returned, never throws, so
+/// malformed input yields whatever was found plus `notes`.
+///
+/// `base_file_offset` (0 for a raw .h5, the ZIP entry offset for an embedded
+/// model.weights.h5) is added to every dataset offset, making refs absolute into the
+/// outer mmap. Structure-only and cycle-guarded; never reads payload bytes.
 WalkResult walk(const uint8_t* data, uint64_t size, uint64_t base_file_offset);
 
 }  // namespace netvis::hdf5

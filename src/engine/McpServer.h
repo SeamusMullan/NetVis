@@ -35,29 +35,35 @@
 
 namespace netvis {
 
-// LRU cache of headlessly-loaded models. `get` revalidates an entry against
-// the file's current size and mtime, so an overwritten model is reloaded and a
-// hit is never stale. Not thread-safe; the stdio loop is single-threaded.
+/// LRU cache of headlessly-loaded models. Not thread-safe: the stdio loop is
+/// single-threaded.
 class ModelCache {
  public:
+  /// Bounded to max_models; the least recently used entry is evicted past the cap.
   explicit ModelCache(size_t max_models = kDefaultMaxModels);
 
-  // Default cap. A parsed multi-hundred-thousand-node graph can hold on the
-  // order of 100 MB of structure, so the bound is deliberately small; a diff
-  // plus a couple of working models fit, and everything else recycles.
+  /// Default cap. A parsed multi-hundred-thousand-node graph can hold on the order
+  /// of 100 MB of structure, so the bound is deliberately small: a diff plus a
+  /// couple of working models fit and everything else recycles.
   static constexpr size_t kDefaultMaxModels = 4;
 
+  /// The model for `path`, loading on a miss. Revalidates against the file's current
+  /// size and mtime, so an overwritten model is reloaded and a hit is never stale.
   Result<std::shared_ptr<HeadlessModel>> get(const std::string& path);
 
+  /// Number of models currently held.
   size_t size() const { return entries_.size(); }
+  /// Cumulative cache hits since construction.
   uint64_t hits() const { return hits_; }
+  /// Cumulative cache misses since construction.
   uint64_t misses() const { return misses_; }
 
  private:
+  // One cached model plus the stat stamp used to revalidate it.
   struct Entry {
     std::string path;
-    int64_t mtime_ns = 0;
-    uint64_t bytes = 0;
+    int64_t mtime_ns = 0;  // modification time at load, in nanoseconds
+    uint64_t bytes = 0;    // file size at load
     std::shared_ptr<HeadlessModel> model;
   };
   std::vector<Entry> entries_;  // front = most recently used; N is tiny
@@ -65,29 +71,30 @@ class ModelCache {
   uint64_t hits_ = 0, misses_ = 0;
 };
 
-// One MCP session: the initialize handshake state plus the model cache.
-// handle_line consumes a single JSON-RPC message (one line, no trailing
-// newline) and returns the response line, or "" when no response is due (a
-// notification, or malformed input that names no id). Never throws.
+/// One MCP session: the initialize handshake state plus the model cache.
 class McpServer {
  public:
+  /// Construct a session with its own model cache of `cache_models` entries.
   explicit McpServer(size_t cache_models = ModelCache::kDefaultMaxModels);
 
+  /// One JSON-RPC message (one line, no trailing newline) in, its response line
+  /// out — or "" when no response is due (a notification, or malformed input that
+  /// names no id). Never throws.
   std::string handle_line(const std::string& line);
 
+  /// The session's model cache.
   ModelCache& cache() { return cache_; }
 
  private:
   ModelCache cache_;
 };
 
-// Run the stdio loop until EOF: read one message per line from stdin, write
-// one response per line to stdout (flushed per message). Returns the process
-// exit code. The cache cap can be overridden with NETVIS_MCP_CACHE_MODELS.
+/// Run the stdio loop until EOF: one message per line in, one flushed response per
+/// line out. NETVIS_MCP_CACHE_MODELS overrides the cache cap. Returns the exit code.
 int run_mcp_stdio();
 
-// True when argv selects MCP mode (`argv[1] == "mcp"`), for the thin
-// dispatchers in the GUI and query binaries.
+/// True when argv selects MCP mode (`argv[1] == "mcp"`); for the thin dispatchers
+/// in the GUI and query binaries.
 bool wants_mcp(int argc, char** argv);
 
 }  // namespace netvis

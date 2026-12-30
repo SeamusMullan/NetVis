@@ -30,7 +30,7 @@
 
 namespace netvis {
 
-// Coarse pipeline stage for the status bar / progressive UI (spec §4, §8.7).
+/// Coarse pipeline stage, for the status bar and progressive UI.
 enum class LoadStage : uint8_t {
   Empty,       // nothing loaded
   Mapping,     // mmap in progress
@@ -38,149 +38,146 @@ enum class LoadStage : uint8_t {
   Laying,      // LayoutJob running (interactive already: skeleton shown)
   Enriching,   // shapes / search still filling in
   Ready,       // fully loaded
-  Failed,
+  Failed,      // load aborted; see ModelSession::error_message()
 };
 
-// Per-stage timing in milliseconds (spec §8.7: timings are a feature).
+/// Per-stage timings in milliseconds, one field per stage of the load.
 struct StageTimings {
   double mmap_ms = 0, parse_ms = 0, layout_ms = 0, shapes_ms = 0, search_ms = 0;
 };
 
+/// The single engine object the view talks to: owns the mapped file, the parsed
+/// model, collapse state, the published layout and the search index, and drives
+/// the background load pipeline. All public methods are main-thread only.
 class ModelSession {
  public:
+  /// Submits pipeline work to `jobs`, which must outlive the session.
   explicit ModelSession(JobSystem& jobs);
-  ~ModelSession();
+  ~ModelSession();  // in-flight jobs are dropped by their generation check
 
-  ModelSession(const ModelSession&) = delete;
+  ModelSession(const ModelSession&) = delete;             // owns the mapping
   ModelSession& operator=(const ModelSession&) = delete;
 
-  // Begin loading `path`. Non-blocking: bumps generation, cancels in-flight
-  // work, maps the file, and kicks off the parse pipeline. Returns immediately.
+  /// Begin loading `path`. Non-blocking: bumps generation, cancels in-flight
+  /// work, maps the file and starts the parse pipeline, then returns.
   void open_async(const std::string& path);
 
-  // Drain completed jobs and apply their results. Call once per frame from the
-  // main thread (delegates to JobSystem::drain_completions()).
+  /// Drain completed jobs and apply their results; call once per frame.
   void update();
 
   // --- State the view reads (main thread only) -------------------------------
   LoadStage stage() const { return stage_; }
-  const std::string& error_message() const { return error_; }
+  const std::string& error_message() const { return error_; }  // "" if none
+  /// Fraction of the current stage, 0..1.
   float progress() const { return progress_.fraction(); }
   std::string progress_stage() const { return progress_.stage(); }
   const StageTimings& timings() const { return timings_; }
   const std::string& path() const { return path_; }
 
-  // The parsed model (null until Parsing completes). Owned here.
+  /// Null until Parsing completes; owned by the session.
   const ir::Model* model() const { return model_.get(); }
+  /// True once the parsed model carries a compute graph.
   bool has_graph() const { return model_ && model_->has_graph; }
 
-  // Current graph being viewed (breadcrumb stack for subgraph dives).
   uint32_t current_graph() const { return current_graph_; }
+  /// Dive into subgraph `graph_index` of the current model.
   void push_graph(uint32_t graph_index);   // dive into a subgraph
   void pop_graph();                        // back up the breadcrumb
+  /// Breadcrumb of graph indices, outermost first.
   const std::vector<uint32_t>& graph_stack() const { return graph_stack_; }
 
+  /// Collapse state; the mutable overload is for the view's block toggles.
   CollapseTree& collapse() { return collapse_; }
   const CollapseTree& collapse() const { return collapse_; }
 
-  // Latest published layout (null until first LayoutJob completes).
+  /// Null until the first LayoutJob completes; owned by the session.
   const LayoutResult* layout() const { return layout_.get(); }
 
-  // Toggle a collapse group and request an incremental re-layout (spec §7.2.6).
+  /// Toggle a group and request an incremental re-layout.
   void toggle_group(uint32_t group_index);
 
-  // #21: collapse/expand ALL repeated-block groups, then re-layout if the display
-  // list changed. MAIN THREAD. No-op (no re-layout) if already in that state or
-  // there are no groups (CollapseTree::collapse_all/expand_all return false).
+  /// Collapse every detected repeated-block group, then re-layout if the display
+  /// list changed; a no-op when already collapsed or there are no groups.
   void collapse_all();
+  /// Expand every detected group and re-layout if the view changed.
   void expand_all();
 
-  // Cancel an in-flight first/re-layout (#61). MAIN THREAD. Only meaningful
-  // while stage_ == Laying: sets the ProgressSink cancel flag so the layout
-  // worker bails at its next checkpoint. Cheap; the worker's cancelled result is
-  // dropped on completion (stage -> Failed, "layout cancelled"). A no-op in any
-  // other stage.
+  /// Cancel an in-flight layout. Only meaningful while stage is Laying: sets the
+  /// sink's cancel flag, and the worker's cancelled result is dropped on
+  /// completion (stage -> Failed). A no-op in any other stage.
   void cancel_layout();
 
-  // #170: layout-cache switch. When off, layout jobs neither read nor write the
-  // persistent cache (`--screenshot --no-layout-cache`: a before/after image of a
-  // layout change must not be served a .nvl another build wrote). On by default.
-  // MAIN THREAD; takes effect for the next layout request.
+  /// Layout-cache switch: when off, layout jobs neither read nor write the
+  /// persistent cache, so a before/after screenshot is never served a stale .nvl.
+  /// On by default; takes effect for the next layout request.
   void set_layout_cache_enabled(bool enabled) { use_layout_cache_ = enabled; }
   bool layout_cache_enabled() const { return use_layout_cache_; }
 
   const SearchIndex& search() const { return search_; }
 
+  /// The mapping; never null after the first open.
   const MappedFile& file() const { return *file_; }
+  /// Directory of the mapped file, for resolving external data.
   std::string model_dir() const;  // directory of `path_`, for external_data
 
-  // Provided by the view so layout can measure label extents (font metrics).
-  // Defaults to a headless heuristic until the view installs one.
+  /// Installed by the view so layout can measure label extents; until then a
+  /// headless heuristic is used.
   void set_size_fn(SizeFn fn) { size_fn_ = std::move(fn); }
 
+  /// Bumped on every open; in-flight jobs compare it before publishing.
   uint64_t generation() const { return generation_; }
 
-  // Bumped on the main thread each time background enrichment mutates the
-  // published model in place (currently: ONNX shape inference completing). The
-  // model pointer/generation do NOT change when this happens, so derived state
-  // that depends on ValueInfo shapes (e.g. the cost report) must fold this epoch
-  // into its rebuild key or it serves a pre-inference (all-shapes-empty) result
-  // forever. Starts at 0; only ever increases within a generation.
+  /// Bumped on the main thread whenever background enrichment mutates the
+  /// published model in place (currently ONNX shape inference). The model pointer
+  /// and generation do NOT change, so derived state must fold this into its
+  /// rebuild key or it keeps serving a pre-inference result.
   uint64_t enrich_generation() const { return enrich_generation_; }
 
-  // v0.7.0 (#11): a plugin enable/disable reload changed the Registry table, so any
-  // derived state that routes through it (the cost report's FLOP/category handlers)
-  // is stale. Bumping enrich_generation on the main thread folds into the cost
-  // rebuild key (same mechanism as shape-inference completion), so the next
-  // ensure_cost rebuilds against the new table. No file reparse. Safe to call with
-  // no model loaded (no-op effect: the counter just advances).
+  /// Bump after a plugin reload changed the Registry table: derived state routed
+  /// through it goes stale, and folding this into the rebuild key forces a rebuild
+  /// without reparsing the file.
   void invalidate_derived() { ++enrich_generation_; }
 
  private:
-  JobSystem& jobs_;
+  JobSystem& jobs_;  // the pipeline runs here
 
   // --- Owned model state (main thread; mutated only via completions) ---------
-  // shared_ptr, not a bare MappedFile: worker jobs (parse/search/shape) read the
-  // mapping off the main thread, and a reopen would otherwise munmap it under a
-  // live worker (use-after-free). Each job captures a shared_ptr snapshot so the
-  // mapping outlives the job; reopen swaps in a fresh mapping without unmapping
-  // the one an in-flight worker still holds. Never null after the first open;
-  // file() dereferences it. Default-constructed to an empty mapping.
+  // shared_ptr, not a bare MappedFile: parse/search/shape jobs read the mapping
+  // off the main thread, and a reopen would otherwise munmap it under a live
+  // worker. Each job captures a snapshot, so the mapping outlives the job.
   std::shared_ptr<MappedFile> file_ = std::make_shared<MappedFile>();
-  std::unique_ptr<ir::Model> model_;
-  // The single file actually mmap'd. Equals path_ for a plain file; for a CoreML
-  // .mlpackage bundle it is the resolved inner model.mlmodel (see ModelPath.h), so
-  // model_dir() points at the bundle's Data/com.apple.CoreML/ and the existing
-  // external-data resolution finds weights/weight.bin. Set in open_async.
+  std::unique_ptr<ir::Model> model_;  // null before parsing
+  // The file actually mmap'd: equals path_ for a plain file, but for a CoreML
+  // .mlpackage it is the resolved inner model.mlmodel, so model_dir() lands on
+  // the bundle's Data/com.apple.CoreML/ and external-data resolution finds the
+  // weights. Set in open_async.
   std::string map_path_;
-  CollapseTree collapse_;
-  std::unique_ptr<LayoutResult> layout_;
+  CollapseTree collapse_;  // repeated-block detection and expand state
+  std::unique_ptr<LayoutResult> layout_;  // latest published layout
   SearchIndex search_;
 
-  std::string path_;
-  std::string error_;
+  std::string path_;   // as requested by open_async()
+  std::string error_;  // last failure
   LoadStage stage_ = LoadStage::Empty;
   StageTimings timings_;
-  ProgressSink progress_;
+  ProgressSink progress_;  // progress and cancel flag shared with workers
 
   uint32_t current_graph_ = 0;
   std::vector<uint32_t> graph_stack_;
 
-  SizeFn size_fn_;
-  uint64_t generation_ = 0;
-  uint64_t enrich_generation_ = 0;  // see enrich_generation()
-  bool use_layout_cache_ = true;    // see set_layout_cache_enabled()
-  // True from the moment an ONNX shape-inference job is submitted until its
-  // (generation-checked) completion runs. Both layout completions pick
-  // Enriching-vs-Ready from this flag rather than from stage_, which lost a race
-  // when shape inference finished before the first layout (#170). Main thread only.
+  SizeFn size_fn_;                   // label measurement, installed by the view
+  uint64_t generation_ = 0;          // bumped on every open; invalidates jobs
+  uint64_t enrich_generation_ = 0;   // see enrich_generation()
+  bool use_layout_cache_ = true;     // see set_layout_cache_enabled()
+  // True from an ONNX shape job's submission until its generation-checked
+  // completion runs. Layout completions pick Enriching-vs-Ready from this rather
+  // than stage_, which lost a race when inference beat the first layout.
   bool shapes_pending_ = false;
 
-  // Kick a layout job for the current collapse view (used after parse + expand).
-  void request_layout();
+  void request_layout();  // layout for the current collapse view
 
-  // Shared tail of toggle_group/collapse_all/expand_all: re-layout the current
-  // collapse view iff the display list changed (Ready -> Laying, then request).
+  // Shared tail of toggle_group/collapse_all/expand_all: re-layout iff the
+  // display list changed.
   void relayout_if_changed(bool display_changed);
 };
 

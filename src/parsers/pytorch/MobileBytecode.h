@@ -40,8 +40,9 @@
 
 namespace netvis::pytorch::mobile {
 
-// FORALL_OPCODES order. __IS__/__ISNOT__/__NOT__ are reserved identifiers in C++,
-// so the enum spells them IS/ISNOT/NOT; the string table keeps upstream spelling.
+/// FORALL_OPCODES order. __IS__/__ISNOT__/__NOT__ are reserved identifiers in
+/// C++, so the enum spells them IS/ISNOT/NOT; the string table keeps upstream
+/// spelling.
 enum class BcOp : uint8_t {
   OP, OPN, LOAD, MOVE, STOREN, STORE, DROP, DROPR, LOADC, JF, JMP, LOOP, RET, WAIT,
   CALL, GUARD, TYPECHECK, FAIL_GUARD, PROFILE_OP, TAIL_CALL, INTERFACE_CALL,
@@ -56,15 +57,16 @@ BcOp opcode_from_string(std::string_view s);  // exact, case-sensitive; else Unk
 const char* opcode_name(BcOp op);             // upstream spelling; "?" for Unknown
 bool opcode_valid_in_mobile(BcOp op);         // isOpSupportedInMobile() minus CALL
 
+/// Resource caps for one decode or build run.
 struct BytecodeLimits {
   uint64_t max_pickle_bytes = 64ull << 20;    // bytecode.pkl / constants.pkl uncompressed
   uint64_t max_pickle_values = 2'000'000;     // PickleLimits for those two pickles
-  uint32_t max_functions = 4096;
+  uint32_t max_functions = 4096;              // methods per module
   uint32_t max_instructions = 1'000'000;      // per function
   uint32_t max_operators = 65'536;            // per function
   uint32_t max_constants = 262'144;           // per function
   uint32_t max_types = 65'536;                // per function
-  int64_t max_register_size = 1 << 20;
+  int64_t max_register_size = 1 << 20;        // registers per method
   uint32_t max_schema_args = 4096;            // per arguments / returns list
   uint32_t max_string = 4096;                 // any decoded name/type string, bytes
   uint32_t max_opcode_string = 32;            // longest real opcode is 21 chars
@@ -72,17 +74,15 @@ struct BytecodeLimits {
   uint32_t max_cf_depth = 64;                 // nested If/Loop
   uint32_t max_subgraphs = 4096;              // per method
   uint32_t max_attr_path = 1024;              // module attribute path, bytes
-  // Whole-module totals. The per-function caps above do not bound a file whose
-  // pickle memo (BINGET) re-references one large table from many methods: every
-  // decoded entry and every copied string byte is charged here BEFORE it is
-  // allocated, so a few-MB pickle cannot decode into GBs.
+  /// Whole-module totals: the per-function caps cannot bound a pickle whose memo
+  /// re-references one large table from many methods, so every decoded entry and
+  /// copied string byte is charged here before allocation.
   uint64_t max_total_entries = 2'000'000;       // instructions+operators+constants+types+schema args
   uint64_t max_total_string_bytes = 64ull << 20;  // names, overloads, types, schema strings
-  // Symbolic-execution work for one method: stack pushes (values), register
-  // writes, new subgraph captures, isinstance type lists and packed-state
-  // weight edges. Bounds fan-out instructions (LIST_UNPACK/STOREN/ISINSTANCE
-  // with N up to 65535) repeated up to max_instructions times. A real method
-  // spends about 2 units per instruction; each unit is ~200 bytes of graph.
+  /// Symbolic-execution work: stack pushes, register writes, new captures,
+  /// isinstance type lists and packed-state edges. Bounds fan-out instructions
+  /// (N up to 65535) repeated up to max_instructions; a real method spends about
+  /// 2 units per instruction, each unit ~200 bytes of graph.
   uint64_t max_exec_work = 1'000'000;
 };
 
@@ -101,8 +101,8 @@ struct BcOperator {
   uint64_t pos = UINT64_MAX;
 };
 struct BcArg {
-  std::string name, type;
-  ValuePtr default_value;
+  std::string name, type;   // type is the verbatim annotation string
+  ValuePtr default_value;   // pickled default, null when there is none
 };
 struct BcFunction {
   std::string qualified_name;                // e.g. "__torch__.Model.forward"
@@ -112,41 +112,39 @@ struct BcFunction {
   std::vector<ValuePtr> constants;           // any pickled value; tensors are Kind::Tensor
   std::vector<std::string> types;            // verbatim annotation strings
   std::vector<uint8_t> type_ok;              // 1:1 with types; 0 => entry was not a Str ("?")
-  int64_t register_size = 0;
+  int64_t register_size = 0;                 // declared register file size
   bool has_schema = false;
   std::vector<BcArg> arguments, returns;
   uint64_t pos = UINT64_MAX;
 };
 struct BcModule {
-  int64_t version = 0;
+  int64_t version = 0;                // bytecode format version
   bool version_implicit = false;      // v3 (no version int)
   std::vector<BcFunction> functions;  // file order
 };
 
-// Decode an unpickled bytecode.pkl root. Errors carry the offending Value's
-// src_pos (an offset within bytecode.pkl).
+/// Decode an unpickled bytecode.pkl root into typed tables; errors carry the
+/// offending Value's src_pos, an offset within bytecode.pkl.
 Result<BcModule> decode_bytecode(const ValuePtr& root, const BytecodeLimits& lim = {});
-// Runs PickleVM(data,size,resolver,PickleLimits{lim.max_pickle_values}) then
-// decode_bytecode.
+/// Unpickle then decode, in one step. Unpickling uses lim.max_pickle_values as
+/// its PickleLimits value cap; errors carry a byte offset within bytecode.pkl.
 Result<BcModule> decode_bytecode_pickle(const uint8_t* data, uint64_t size,
                                         const StorageResolver& resolver,
                                         const BytecodeLimits& lim = {});
 
-// Index into `names` (zip central-directory order) of the bytecode.pkl to use:
-// exactly dir_prefix(data_pkl_path)+"bytecode.pkl" when data_pkl_path is
-// non-empty; otherwise the basename-"bytecode.pkl" entry with the fewest '/'
-// (tie: lowest index). -1 if none. Pure, so the two-archives-in-one-zip rule is
-// unit-testable.
+/// Which bytecode.pkl entry to use: dir_prefix(data_pkl_path)+"bytecode.pkl" when
+/// that path is non-empty, else the basename-"bytecode.pkl" entry with the fewest
+/// '/' (tie: lowest index); -1 when none. Pure, so the two-archives rule is
+/// unit-testable.
 int32_t select_bytecode_entry(const std::vector<std::string>& names,
                               std::string_view data_pkl_path);
-// The method to graph, in file order: the root class's forward, else any
-// *.forward, else the first root-class method that is not __getstate__ /
-// __setstate__; -1 when none.
+/// The method to graph: the root class's forward, else any *.forward, else the
+/// first root-class method that is not __getstate__/__setstate__; -1 when none.
 int32_t select_main_function(const BcModule& m, std::string_view root_class);
 
 struct BuildContext {
   ir::Model& model;                         // model.graphs must be empty on entry
-  const ts::ModuleEnv& env;                 // empty ModuleEnv when there is no data.pkl
+  const ts::ModuleEnv& env;                 // empty when there is no data.pkl
   const ts::TensorConstNames& const_names;  // empty when constants.pkl is absent/failed
   BytecodeLimits lim;
 };
@@ -155,12 +153,12 @@ struct BuildResult {
   std::vector<const Value*> bound_module_tensors;  // distinct, first-bound order
   std::string self_note;                           // non-empty iff `self` stayed unbound
 };
-// Builds graphs for m.functions[fn] (+ its If/Loop subgraphs) into
-// ctx.model.graphs. On error, ctx.model.graphs is left EMPTY (the caller falls
-// back); offsets are relative to bytecode.pkl.
+/// Builds m.functions[fn] and its If/Loop subgraphs into ctx.model.graphs. On
+/// error ctx.model.graphs is left EMPTY, so the caller can fall back; offsets are
+/// relative to bytecode.pkl.
 Result<BuildResult> build_method_graph(const BcModule& m, size_t fn, BuildContext& ctx);
-// "forward(self: __torch__.Model, x: Tensor, flag: bool) -> Tensor"; "" without
-// a schema.
+/// Rendered signature, e.g. "forward(self: __torch__.Model, x: Tensor) -> Tensor";
+/// "" without a schema.
 std::string method_signature(const BcFunction& f);
 
 }  // namespace netvis::pytorch::mobile

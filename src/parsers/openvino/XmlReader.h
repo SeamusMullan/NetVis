@@ -44,18 +44,16 @@
 
 namespace netvis::openvino {
 
-// Guard against adversarial nesting, matching ONNX's kMaxGraphDepth = 64.
+/// Guard against adversarial nesting, matching ONNX's kMaxGraphDepth = 64.
 constexpr int kMaxXmlDepth = 64;
 
-// One attribute: name and its (entity-decoded) value, both owned copies.
 struct XmlAttr {
   std::string name;
-  std::string value;
+  std::string value;  // entity-decoded
 };
 
-// One element in the parsed tree. children[] are indices into the owning
-// XmlDocument's flat node table (not pointers), so the tree is a handful of
-// contiguous vectors and never dangles across document moves.
+/// One element. children are indices into the owning document's flat node table,
+/// not pointers, so the tree never dangles across a document move.
 struct XmlNode {
   std::string name;                // element tag name, e.g. "layer"
   std::vector<XmlAttr> attrs;      // in document order
@@ -63,22 +61,20 @@ struct XmlNode {
   std::string text;                // trimmed concatenated direct text content
   uint64_t offset = 0;             // absolute byte offset of this element's '<'
 
-  // Attribute value by name, or nullptr if absent. O(#attrs); attr counts per
-  // element are tiny in IR, so a linear scan is the right tradeoff.
+  /// Attribute value by name, or nullptr; O(#attrs), which is fine for IR.
   const std::string* attr(std::string_view key) const;
 
-  // Attribute parsed as a base-10 int64, or nullopt if absent / unparseable.
+  /// Attribute as a base-10 int64; nullopt when absent or not an integer.
   std::optional<int64_t> attr_int(std::string_view key) const;
 };
 
-// A fully-parsed XML document: a flat, index-linked node table with one root.
-// Move-only-friendly (plain members). Construct via XmlDocument::parse.
+/// A fully-parsed XML document: a flat, index-linked node table with one root.
 class XmlDocument {
  public:
-  // Parse the whole [data, data+size) range. `base_offset` is the absolute file
-  // offset of byte 0 (for error reporting; 0 for a whole-file parse). Returns a
-  // Result error (with a byte offset) on any malformed / truncated / too-deep
-  // input; never throws, never over-reads.
+  /// Parse [data, data+size). `base_offset` is the absolute file offset of data[0],
+  /// so error offsets point into the file rather than the range. Malformed,
+  /// truncated or too-deep input is a Result error carrying a byte offset; never
+  /// throws, never over-reads.
   static Result<XmlDocument> parse(const uint8_t* data, uint64_t size,
                                    uint64_t base_offset = 0);
 
@@ -87,14 +83,14 @@ class XmlDocument {
   const XmlNode& node(uint32_t i) const { return nodes_[i]; }
   size_t node_count() const { return nodes_.size(); }
 
-  // First direct child of `parent` whose tag name == `name`, or nullptr.
+  /// First direct child with that tag, or nullptr.
   const XmlNode* child(const XmlNode& parent, std::string_view name) const;
 
  private:
-  XmlDocument() = default;
+  XmlDocument() = default;  // build through parse()
 
-  std::vector<XmlNode> nodes_;
-  int32_t root_ = -1;
+  std::vector<XmlNode> nodes_;  // flat node table; index 0 is the root
+  int32_t root_ = -1;           // index of the root node, or -1 when absent
 };
 
 }  // namespace netvis::openvino

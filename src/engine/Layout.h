@@ -14,52 +14,49 @@
 
 namespace netvis {
 
-// Screen-independent world coordinates. Layout works in world space; the canvas
-// applies pan+zoom (spec §8.1).
+/// Screen-independent world coordinates. Layout works in world space; the canvas
+/// applies pan and zoom.
 struct Vec2 {
   float x = 0.0f;
   float y = 0.0f;
 };
 
-// A laid-out node box in world space. `display_id` maps back to the collapse
-// view's node list (a leaf IR node or a collapsed super-node).
+/// A laid-out node box in world space. `display_id` maps back to the collapse
+/// view's node list, which may be a leaf IR node or a collapsed super-node.
 struct NodeBox {
   uint32_t display_id = 0;
-  Vec2 pos;      // top-left
-  Vec2 size;     // width/height from measured label extents
-  int32_t layer = 0;
+  Vec2 pos;  // top-left
+  Vec2 size;  // width/height from measured label extents
+  int32_t layer = 0;  // layer (rank) the box was assigned to
 };
 
-// A routed edge as a cubic bezier (spec §7.2.5): p0 at producer's bottom port,
-// p3 at consumer's top port, p1/p2 control points for the vertical-ish curve.
+/// A routed edge as a cubic bezier: p0 at the producer's bottom port, p3 at the
+/// consumer's top port, p1/p2 the vertical-ish control points.
 struct EdgeCurve {
   uint32_t from_display_id = 0;
   uint32_t to_display_id = 0;
   Vec2 p0, p1, p2, p3;
-  bool reversed = false;   // set if this edge was reversed to break a cycle
-  // #18: a representative IR value index carried on this edge (the producer's
-  // output consumed by the destination), or UINT32_MAX if none was recorded.
-  // Display edges are deduped per (producer,consumer) display pair, so a single
-  // curve may stand for several IR values between the same two boxes; this holds
-  // the FIRST such value (ascending), enough for the hover shape/dtype tooltip.
-  // Indexes into ir::Graph::values of the layout's graph.
+  bool reversed = false;  // set if this edge was reversed to break a cycle
+  /// A representative IR value index (into the layout's graph), or UINT32_MAX.
+  /// Display edges are deduped per (producer, consumer) display pair, so one curve
+  /// may stand for several IR values; this holds the first, enough for the hover
+  /// shape/dtype tooltip.
   uint32_t value_index = UINT32_MAX;
 };
 
-// A completed layout for one collapse level. Published atomically by LayoutJob;
-// the canvas swaps to it in one assignment (spec §7.2.6).
+/// A completed layout for one collapse level. Published atomically by LayoutJob;
+/// the canvas swaps to it in one assignment.
 struct LayoutResult {
-  std::vector<NodeBox> boxes;   // indexed parallel to the display node list
+  std::vector<NodeBox> boxes;  // parallel to the display node list
   std::vector<EdgeCurve> edges;
-  Vec2 bounds_min;              // world-space bounding box of the whole layout
+  Vec2 bounds_min;  // world-space bounding box of the whole layout
   Vec2 bounds_max;
-  uint64_t structure_hash = 0;  // key this layout was computed for
+  uint64_t structure_hash = 0;  // the cache key this layout was computed for
   uint64_t collapse_hash = 0;
   bool from_cache = false;
-  // Set true when compute_layout bailed out early because the ProgressSink was
-  // cancelled (#61). A cancelled result carries no usable boxes/edges and must
-  // NOT be published as a layout — the session drops it. Distinct from an empty
-  // result: rely on this flag, not on boxes.empty().
+  /// Set when compute_layout bailed out early because the ProgressSink was
+  /// cancelled. A cancelled result has no usable boxes or edges and must NOT be
+  /// published as a layout: rely on this flag, not on boxes.empty().
   bool cancelled = false;
 };
 

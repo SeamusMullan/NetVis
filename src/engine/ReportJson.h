@@ -67,21 +67,18 @@
 
 namespace netvis {
 
-// Schema identifier emitted as the report's "schema" field. Bump when the shape
-// of the JSON changes so consumers can gate on it.
+/// The report's "schema" field; bump when the JSON shape changes so consumers can
+/// gate on it.
 inline constexpr const char* kReportSchema = "netvis.report.v1";
 
-// Build the JSON report for an ALREADY-PARSED model (shapes assumed already
-// inferred by the caller, as report_file does for ONNX). Cost is computed over
-// the main graph (index 0); a table-mode model reports table-mode cost. PURE;
-// never reads a tensor payload; never throws. Output is a compact single-line
-// JSON string (no trailing newline) with keys in the documented order.
+/// Compact single-line JSON, keys in the documented order, no trailing newline.
+/// Shapes are assumed already inferred by the caller. Cost comes from the main graph
+/// (index 0), or from flat tensors in table mode. Pure; no payload reads, no throws.
 std::string build_report_json(const ir::Model& model);
 
-// Parse `path` headlessly using the SAME synchronous pipeline the GUI drives on
-// its worker (resolve .mlpackage bundle -> mmap -> parse_model -> ONNX shape
-// inference on the main graph), then build the report. Returns an Error Result
-// on a map/parse failure (message suitable for stderr). No window, no ImGui.
+/// Parse `path` (a bundle directory or a file) headlessly and return its report,
+/// through the same synchronous pipeline the GUI worker drives, with no window.
+/// An Error Result on map/parse failure, with a message suitable for stderr.
 Result<std::string> report_file(const std::string& path);
 
 }  // namespace netvis

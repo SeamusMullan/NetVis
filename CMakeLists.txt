@@ -539,6 +539,23 @@ if(NETVIS_BUILD_TESTS)
 endif()
 
 # =============================================================================
+#  Doxygen API docs. Optional `docs` target:
+#       cmake --build <build-dir> --target docs
+#  Runs the checked-in Doxyfile from the source root and writes HTML into
+#  build/doxygen/html (see Doxyfile OUTPUT_DIRECTORY). Gated on Doxygen being
+#  found, so a machine without it configures and builds normally.
+# =============================================================================
+find_package(Doxygen QUIET)
+if(DOXYGEN_FOUND)
+  add_custom_target(docs
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/build/doxygen
+    COMMAND ${DOXYGEN_EXECUTABLE} ${CMAKE_SOURCE_DIR}/Doxyfile
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMENT "Doxygen: generating HTML API docs into build/doxygen/html"
+    VERBATIM)
+endif()
+
+# =============================================================================
 #  Packaging (CPack): NSIS installer on Windows, .pkg on macOS, .zip on Linux.
 #  CI runs `cpack -G <gen>` after the install; the resulting artifact is what
 #  gets attached to a GitHub Release on a vX.Y.Z tag.

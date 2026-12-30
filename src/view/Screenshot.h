@@ -20,30 +20,30 @@
 
 namespace netvis {
 
-// An RGBA8 renderbuffer framebuffer of exactly width x height pixels, whatever the
-// window's HiDPI scale. A GL context must be current for every call, including
-// destruction (release() before the context goes away).
+/// An RGBA8 renderbuffer framebuffer of exactly width x height pixels, whatever the
+/// window's HiDPI scale. A GL context must be current for every call, including
+/// destruction, so call release() before the context goes away.
 class OffscreenTarget {
  public:
-  OffscreenTarget();
-  ~OffscreenTarget();
-  OffscreenTarget(const OffscreenTarget&) = delete;
+  OffscreenTarget();  // allocates nothing; call init() first
+  ~OffscreenTarget();  // a GL context must still be current
+  OffscreenTarget(const OffscreenTarget&) = delete;  // owns GL objects
   OffscreenTarget& operator=(const OffscreenTarget&) = delete;
 
-  // Load the GL entry points, check the size against the driver's limits
-  // (GL_MAX_RENDERBUFFER_SIZE, GL_MAX_VIEWPORT_DIMS), create the framebuffer and
-  // check it is complete. On failure returns false and error() says why; nothing is
-  // left allocated.
+  /// Loads the entry points, checks the size against the driver's limits, creates
+  /// the framebuffer and checks completeness. On failure returns false with error()
+  /// set and nothing left allocated.
   bool init(uint32_t width, uint32_t height);
 
-  // Bind the framebuffer, set the viewport to the full target and clear it. Call
-  // before each ImGui_ImplOpenGL3_RenderDrawData.
+  /// Bind, set the viewport to the full target and clear; call before each
+  /// ImGui_ImplOpenGL3_RenderDrawData. Clear color components are 0..1.
   void begin_frame(float r, float g, float b, float a);
 
-  // Read the target back as top-down 8-bit RGB (width*height*3 bytes). False and
-  // error() on a GL error or an impossible size.
+  /// Top-down 8-bit RGB, width*height*3 bytes; false with error() set on a GL error
+  /// or an impossible size.
   bool read_rgb(std::vector<uint8_t>& out);
 
+  /// Safe to call again.
   void release();
 
   const std::string& error() const { return error_; }
@@ -53,17 +53,15 @@ class OffscreenTarget {
  private:
   struct Gl;  // the loaded entry points (defined in Screenshot.cpp)
   Gl* gl_ = nullptr;
-  uint32_t fbo_ = 0, rbo_ = 0;
+  uint32_t fbo_ = 0, rbo_ = 0;  // framebuffer and renderbuffer handles
   uint32_t width_ = 0, height_ = 0;
   std::string error_;
 };
 
-// Encode `rgb` (width*height*3, top-down) as a PNG and write it to `path` with
-// engine/ScreenshotCli.h's write_screenshot_png: atomically, through an
-// exclusively-created temp file with an unpredictable name (so a planted symlink is
-// never followed), never truncating or replacing a good PNG on failure. Only the
-// stb encoding is here; every file rule is core and unit-tested. On failure returns
-// false and sets `error`.
+/// Encode `rgb` (width*height*3, top-down) as a PNG: atomically, through an
+/// exclusively-created temp file with an unpredictable name, so a planted symlink is
+/// never followed and a good PNG is never truncated. False with `error` set on
+/// failure.
 bool write_png_rgb(const std::string& path, const std::vector<uint8_t>& rgb, uint32_t width,
                    uint32_t height, std::string& error);
 

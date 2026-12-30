@@ -18,15 +18,20 @@
 
 namespace netvis::plugin {
 
+/// Outcome of gating a manifest's api_version against the host ABI version.
 struct ApiVersionCheck {
+  /// True only when the manifest declares exactly the host's ABI version.
   bool ok = false;
+  /// True once an unsigned-integer value has been read from the manifest.
   bool present = false;        // the key exists with an unsigned-integer value
+  /// The declared version, kept at full 64-bit width (never narrowed).
   uint64_t declared = 0;       // the value, full width (never narrowed)
+  /// Human-readable reason for refusal; empty when @c ok is true.
   std::string error;           // diagnostic when !ok
 };
 
-// The key must be present, an unsigned JSON integer, and EXACTLY `host_version`,
-// compared at full 64-bit width.
+/// The key must be present, an unsigned JSON integer, and EXACTLY
+/// `host_version`, compared at full 64-bit width.
 inline ApiVersionCheck check_manifest_api_version(const nlohmann::json& manifest,
                                                   uint32_t host_version) {
   ApiVersionCheck c;

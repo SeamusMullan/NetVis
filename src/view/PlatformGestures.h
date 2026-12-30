@@ -14,25 +14,27 @@
 //
 // Everything here is main-thread only. The macOS monitor runs inside
 // glfwPollEvents on the same thread as the ImGui frame, so no atomics are needed.
+
 #pragma once
 
 struct GLFWwindow;
 
 namespace netvis {
 
-// Start observing pinch and scroll events for `window`. Idempotent. Call once,
-// right after the ImGui GLFW backend is initialised.
+/// Start observing pinch and scroll events for a window. Idempotent; call once,
+/// right after the ImGui GLFW backend is initialised. Main thread only.
 void platform_gestures_install(GLFWwindow* window);
-// Stop observing. Call before glfwDestroyWindow so the monitor never sees a dead
-// window. Safe to call without a prior install.
+
+/// Stop observing. Call before glfwDestroyWindow so the monitor never sees a dead
+/// window; safe without a prior install.
 void platform_gestures_uninstall();
 
-// Sum of log1p(magnification) of every pinch event since the last call, then
-// reset to 0 (see accumulate_pinch_log in view/CanvasInput.h). 0 where there is no
-// bridge.
+/// Sum of log1p(magnification) over every pinch event since the last call, then
+/// reset to 0 (see accumulate_pinch_log). 0 where there is no bridge.
 float platform_take_pinch_log();
-// Whether the most recent scroll event reported precise deltas. False before any
-// scroll event has been seen, and always false where there is no bridge.
+
+/// True when the most recent scroll event used precise (trackpad / Magic Mouse)
+/// deltas; false before any scroll event and always false where there is no bridge.
 bool platform_last_scroll_precise();
 
 }  // namespace netvis

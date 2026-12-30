@@ -23,24 +23,23 @@
 
 namespace netvis::gguf {
 
-// One summary row: a short label (the GGUF namespace/arch prefix stripped) and
-// the resolved value string exactly as the parser stored it.
+/// One summary row: a short label (the GGUF namespace/arch prefix stripped) and
+/// the resolved value string exactly as the parser stored it.
 struct GgufSummaryItem {
-  std::string label;
-  std::string value;
+  std::string label;  ///< Short label, with the arch prefix stripped.
+  std::string value;  ///< Value text exactly as the parser stored it.
 };
 
-// A titled bucket of related rows (e.g. "General", "Attention", "RoPE").
+/// A titled bucket of related rows (e.g. "General", "Attention", "RoPE").
 struct GgufSummaryGroup {
-  std::string title;
-  std::vector<GgufSummaryItem> items;
+  std::string title;                  ///< Section title, e.g. "Attention".
+  std::vector<GgufSummaryItem> items;  ///< Rows in this bucket, in order.
 };
 
-// Group the well-known GGUF metadata keys of `model` into labelled summary rows.
-// Returns an empty vector when the model is not GGUF (format_name != "GGUF") or
-// carries none of the recognised keys — so a caller can simply skip the section
-// when the result is empty. Groups are emitted in a stable, readable order and
-// empty groups are omitted; a key absent from the file just yields no row.
+/// Group the well-known GGUF keys of `model` into labelled rows. Empty when the
+/// model is not GGUF (format_name != "GGUF") or carries none of the recognised
+/// keys, so a caller can skip the section outright. Groups come in a stable order
+/// with empty groups omitted; a key absent from the file simply yields no row.
 std::vector<GgufSummaryGroup> summarize_gguf_metadata(const ir::Model& model);
 
 }  // namespace netvis::gguf

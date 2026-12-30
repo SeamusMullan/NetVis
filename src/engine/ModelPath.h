@@ -13,21 +13,20 @@
 
 namespace netvis {
 
+/// The display path a session reports and the file it actually maps.
 struct ResolvedModelPath {
-  std::string display_path;  // what the user opened (the .mlpackage dir, or file)
+  std::string display_path;  // what the user opened (.mlpackage dir, or file)
   std::string map_path;      // the single file to mmap (inner model for a bundle)
 };
 
-// If `path` is a TensorFlow SavedModel directory (it holds a `saved_model.pb`):
-// resolve to that file, so `variables/` stays a sibling of the mapped file.
-//
-// If `path` is a `.mlpackage` directory: read Manifest.json, resolve
-// rootModelIdentifier -> itemInfoEntries[uuid].path -> <root>/Data/<path>. Falls
-// back to the conventional Data/com.apple.CoreML/model.mlmodel when the manifest
-// is missing/unreadable/malformed. Path-traversal guarded: a resolved map_path
-// that escapes the bundle root is rejected (falls back / returns the dir itself
-// so the CoreML parser can emit an honest error). Any other path (a plain file,
-// or a directory that is not a resolvable bundle) yields map_path == display_path.
+/// Resolve a path to the single file the pipeline should mmap.
+///
+/// A SavedModel directory resolves to its `saved_model.pb`, so `variables/` stays a
+/// sibling. A `.mlpackage` resolves through Manifest.json
+/// (rootModelIdentifier -> itemInfoEntries[uuid].path -> `<root>/Data/<path>`),
+/// falling back to Data/com.apple.CoreML/model.mlmodel; a resolved path that
+/// escapes the bundle root is rejected rather than followed. Any other path yields
+/// map_path == display_path.
 ResolvedModelPath resolve_model_path(const std::string& path);
 
 }  // namespace netvis

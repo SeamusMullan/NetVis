@@ -34,98 +34,119 @@
 namespace netvis {
 
 
-// One restorable point. Deliberately a value type with no pointers: an entry may
-// outlive the model it was taken against (a tab reload), and `owner_generation`
-// + `owner_graph` let a restore refuse rather than apply nonsense.
+/// One restorable point in the undo ring.
+///
+/// Deliberately a value type with no pointers: an entry may outlive the model
+/// it was taken against (a tab reload), and `owner_generation` + `owner_graph`
+/// let a restore refuse rather than apply nonsense.
 struct ViewSnapshot {
-  // Identity of the state this was captured against. A snapshot must never be
-  // applied across a model reload or a subgraph dive: IR node indices and group
-  // indices are only stable within one (generation, graph).
-  uint64_t owner_generation = UINT64_MAX;
-  uint32_t owner_graph = UINT32_MAX;
+  /// Identity of the state this was captured against. A snapshot must never be
+  /// applied across a model reload or a subgraph dive: IR node indices and group
+  /// indices are only stable within one (generation, graph).
+  uint64_t owner_generation = UINT64_MAX;  ///< Owning model generation.
+  uint32_t owner_graph = UINT32_MAX;       ///< Subgraph index within it.
 
-  // Camera. Plain floats rather than ImVec2 DELIBERATELY: this header lives in
-  // netvis_core so netvis_tests can link and exercise the real ring buffer. An
-  // ImGui type here would confine it to the GUI target, and the test would have
-  // to hand-copy the algorithm to test it — which is not a test of this code.
-  float pan_x = 0.0f;
-  float pan_y = 0.0f;
-  float zoom = 1.0f;
+  /// Camera. Plain floats rather than ImVec2 DELIBERATELY: this header lives in
+  /// netvis_core so netvis_tests can link and exercise the real ring buffer. An
+  /// ImGui type here would confine it to the GUI target, and the test would have
+  /// to hand-copy the algorithm to test it — which is not a test of this code.
+  float pan_x = 0.0f;  ///< Horizontal pan offset.
+  float pan_y = 0.0f;  ///< Vertical pan offset.
+  float zoom = 1.0f;   ///< Zoom factor.
 
-  // Selection, as STABLE IR indices (see header note). -1 for none.
-  int32_t selected_ir_node = -1;
-  int32_t selected_value = -1;
+  /// Selection, as STABLE IR indices (see header note). -1 for none.
+  int32_t selected_ir_node = -1;  ///< Selected IR node; -1 for none.
+  int32_t selected_value = -1;    ///< Selected value index; -1 for none.
 
-  // Collapse configuration, one bool per group, matching CollapseTree::groups().
-  // Empty means "no collapse state captured" (a graph-less model).
+  /// Collapse configuration, one bool per group, matching CollapseTree::groups().
+  /// Empty means "no collapse state captured" (a graph-less model).
   std::vector<bool> expanded;
 
-  // Navigation intent (GraphNavState's user-set fields only — never its masks).
-  uint8_t nav_mode = 0;
-  uint32_t nav_hops = UINT32_MAX;
-  bool follow_preds = true;
-  bool follow_succs = true;
-  uint32_t category_mask = 0xFFFFFFFFu;
-  bool filter_active = false;
-  int32_t path_a = -1;
-  int32_t path_b = -1;
-  std::vector<uint32_t> pinned;
+  /// Navigation intent (GraphNavState's user-set fields only — never its masks).
+  uint8_t nav_mode = 0;  ///< 0 None, 1 Highlight, 2 Focus.
+  uint32_t nav_hops = UINT32_MAX;  ///< Hop limit; UINT32_MAX = unlimited.
+  bool follow_preds = true;  ///< Follow predecessor edges.
+  bool follow_succs = true;  ///< Follow successor edges.
+  uint32_t category_mask = 0xFFFFFFFFu;  ///< Per-category visibility bits.
+  bool filter_active = false;  ///< A filter is narrowing the view.
+  int32_t path_a = -1;  ///< Path endpoint A; -1 for none.
+  int32_t path_b = -1;  ///< Path endpoint B; -1 for none.
+  std::vector<uint32_t> pinned;  ///< Pinned IR node indices.
 
-  // Filters and panel toggles the user drives.
-  std::string search_query;
-  std::string attr_filter;
-  std::string table_filter;
-  bool hide_const_edges = false;
-  bool show_layer_bands = false;
-  bool show_critical_path = false;
-  bool cost_heatmap = false;
-  bool show_search_results = false;
-  bool diff_panel_open = false;
-  int edge_routing = 0;
+  /// Filters and panel toggles the user drives.
+  std::string search_query;  ///< Search box text.
+  std::string attr_filter;  ///< Attribute filter box text.
+  std::string table_filter;  ///< Tensor table filter box text.
+  bool hide_const_edges = false;  ///< Hide constant-only edges.
+  bool show_layer_bands = false;  ///< Show layer bands.
+  bool show_critical_path = false;  ///< Show the critical path.
+  bool cost_heatmap = false;  ///< Colour nodes by cost.
+  bool show_search_results = false;  ///< Show the search results panel.
+  bool diff_panel_open = false;  ///< The diff panel is open.
+  int edge_routing = 0;  ///< 0 Bezier, 1 Orthogonal, 2 Straight.
 
-  // True when this entry differs from `o` ONLY in camera fields. Drives the
-  // coalescing rule above.
+  /// True when this entry differs from `o` ONLY in camera fields.
+  ///
+  /// Drives the coalescing rule above.
   bool camera_only_diff(const ViewSnapshot& o) const;
 };
 
-// A bounded ring of snapshots with a cursor. Bounded because an unbounded
-// history of a 100k-node model's collapse bitsets is a memory leak with a nice
-// name; kMaxEntries is small enough to stay trivial and large enough to cover
-// the exploration a user actually backtracks through.
+/// A bounded ring of snapshots with a cursor. Bounded because an unbounded
+/// history of a 100k-node model's collapse bitsets is a memory leak with a nice
+/// name; kMaxEntries is small enough to stay trivial and large enough to cover
+/// the exploration a user actually backtracks through.
 inline constexpr size_t kMaxHistoryEntries = 64;
 
+/// Undo/redo history: a bounded ring of snapshots with a cursor.
 class ViewHistory {
  public:
-  // Record the current state. No-op when it is identical to the current entry —
-  // every frame would otherwise push a duplicate. Applies the camera-coalescing
-  // rule. Pushing after an undo TRUNCATES the redo tail, which is the standard
-  // and least surprising behaviour.
+  /// Record the current state.
+  ///
+  /// No-op when it is identical to the current entry — every frame would
+  /// otherwise push a duplicate. Applies the camera-coalescing rule. Pushing
+  /// after an undo TRUNCATES the redo tail, which is the standard and least
+  /// surprising behaviour.
   void push(const ViewSnapshot& s);
 
+  /// True when there is an earlier entry to step back to.
   bool can_undo() const;
+
+  /// True when there is a later entry to step forward to.
   bool can_redo() const;
 
-  // Step the cursor and return the entry to apply, or nullptr at the end.
-  // The returned pointer is invalidated by the next push().
+  /// Step the cursor and return the entry to apply, or nullptr.
+  ///
+  /// The returned pointer is invalidated by the next push().
   const ViewSnapshot* undo();
+
+  /// Step the cursor forward and return the entry to apply, or nullptr.
+  ///
+  /// The returned pointer is invalidated by the next push().
   const ViewSnapshot* redo();
 
-  // Drop everything. Called when the model or graph changes: entries from a
-  // previous (generation, graph) can never be applied, so keeping them would
-  // only offer the user undo steps that silently do nothing.
+  /// Drop everything.
+  ///
+  /// Called when the model or graph changes: entries from a previous
+  /// (generation, graph) can never be applied, so keeping them would only offer
+  /// the user undo steps that silently do nothing.
   void clear();
 
+  /// Number of entries in the ring.
   size_t size() const { return entries_.size(); }
 
-  // Read-only inspection of the ring. The UI wants these to show how deep the
-  // undo stack is, and tests want them to assert on the ring's shape rather than
-  // inferring it by walking undo() — an inference that would pass just as
-  // happily against a subtly wrong implementation.
-  //
-  // `at` is bounds-checked to a null return rather than UB: an index here comes
-  // from a caller's own bookkeeping, and this class already refuses every other
-  // out-of-range request instead of trusting one.
+  /// Read-only inspection of the ring.
+  ///
+  /// The UI wants these to show how deep the undo stack is, and tests want them
+  /// to assert on the ring's shape rather than inferring it by walking undo() —
+  /// an inference that would pass just as happily against a subtly wrong
+  /// implementation.
   size_t cursor() const { return cursor_; }
+
+  /// Entry at `i`, or nullptr when out of range.
+  ///
+  /// `at` is bounds-checked to a null return rather than UB: an index here comes
+  /// from a caller's own bookkeeping, and this class already refuses every other
+  /// out-of-range request instead of trusting one.
   const ViewSnapshot* at(size_t i) const {
     return i < entries_.size() ? &entries_[i] : nullptr;
   }

@@ -46,12 +46,11 @@
 
 namespace netvis {
 
-// One field per view_prefs.json key. The initializers here are a SECOND copy of
-// ViewState's, which is a drift hazard — so load_view_prefs() takes the live
-// values as its fallback base and App::load_prefs() passes the real ViewState in.
-// That makes App.h the single source of default truth at runtime; these exist so
-// a default-constructed ViewPrefs is still sane for a caller that has no
-// ViewState to hand (the tests).
+/// One field per view_prefs.json key. These initializers duplicate ViewState's
+/// defaults, which is a drift hazard: load_view_prefs() takes the live values as
+/// its fallback base and App::load_prefs() passes the real ViewState in, so App.h
+/// is the source of default truth at runtime and this is only sane for callers
+/// with no ViewState (the tests).
 struct ViewPrefs {
   bool dark_theme = true;
   bool show_minimap = true;
@@ -61,99 +60,86 @@ struct ViewPrefs {
   bool heatmap_log_scale = true;
   HeatmapMetric heatmap_metric = HeatmapMetric::Flops;
   HeatmapGradient heatmap_gradient;
+  /// 0 Bezier, 1 Orthogonal, 2 Straight.
   int edge_routing = 0;
-  // #158: what a plain scroll does. Pan is the Netron default.
+  /// What a plain scroll does; Pan is the Netron default.
   WheelMode wheel_mode = WheelMode::Pan;
   bool accessible_palette = false;
+  /// Clamped to [0.75, 2.0] on load.
   float ui_scale = 1.0f;
   bool restore_session = false;
+  /// Roofline ridge in FLOP/byte; 0 means use the preset.
   double custom_ridge = 0.0;
+  /// Named (name, ridge) machine profiles for the roofline selector.
   std::vector<std::pair<std::string, double>> machine_profiles;
 
-  // Per-plugin enable overrides (#11). Not a ViewState field — it is App-owned —
-  // but it shares view_prefs.json, and a writer that did not round-trip it would
-  // erase the user's plugin choices the first time any other preference changed.
+  /// Per-plugin enable overrides. App-owned rather than a ViewState field, but it
+  /// shares view_prefs.json: a writer that did not round-trip it would erase the
+  /// user's plugin choices the first time any other preference changed.
   plugin::PluginEnableSet plugins;
 };
 
-// Path of the preferences file, next to session.json in layout_cache_dir().
+/// Absolute path of view_prefs.json, next to session.json in layout_cache_dir().
 std::string view_prefs_file_path();
 
-// Write. Best-effort and silent, exactly like save_session/save_recent: failing
-// to persist a preference must never interrupt the user.
+/// Write, best-effort and silent: failing to persist a preference must never
+/// interrupt the user.
 void save_view_prefs(const ViewPrefs& p);
 
-// What load_view_prefs() learned about the file itself, beyond the values. Used by
-// App::load_prefs for the one-time #158 upgrade notice: a file that exists and
-// parsed, but has no `wheel_mode`, was written by a release where the wheel always
-// zoomed, and that user deserves to be told the default changed.
+/// What load_view_prefs() learned about the file itself, beyond the values. Feeds
+/// the one-time wheel-default notice: a file that parses but has no `wheel_mode`
+/// was written by a release where the wheel always zoomed.
 struct ViewPrefsLoadInfo {
-  // The file exists, whether or not it could be read or parsed. Distinguishes "no
-  // file" (a fresh install, or a user who never changed a setting) from "a file we
-  // could not use", which must not be overwritten at startup.
+  /// The file exists, readable or not. Distinguishes "no file" from "a file we
+  /// could not use", which must not be overwritten at startup.
   bool file_present = false;
-  // The file was opened AND parsed as a JSON object. False for a missing,
-  // unreadable, malformed or non-object file.
-  bool file_read = false;
-  // `wheel_mode` was a string that wheel_mode_from_name() accepts. A wrong-typed,
-  // unknown or wrong-case value is reported as absent, so it is rewritten too.
+  bool file_read = false;  ///< opened AND parsed as a JSON object
+  /// `wheel_mode` was a string wheel_mode_from_name() accepts; a wrong-typed,
+  /// unknown or wrong-case value counts as absent, so it gets rewritten too.
   bool wheel_mode_present = false;
 };
 
-// Record ONLY `wheel_mode` in view_prefs.json, leaving every other key as it is. An
-// existing object is merged into (all its keys, including ones this build does not
-// know, survive); a missing file becomes `{"wheel_mode": "..."}`. A file that exists
-// but is malformed, not an object, or unreadable is left untouched and false is
-// returned. Best-effort and silent like save_view_prefs.
-//
-// Why not save_view_prefs(): that writes a value for EVERY preference. Called at
-// startup for a user who never changed a setting, it would pin today's default for
-// every key (show_layer_bands, edge_routing, ui_scale, ...), so a later release
-// that improved one of those defaults would never reach that user: load_view_prefs
-// reads the stamped value over the live default. The stamp must record the one
-// thing it exists for, that the wheel notice has been dealt with, and nothing more.
+/// Record ONLY `wheel_mode`, leaving every other key — including ones this build
+/// does not know — as it is. False, and the file untouched, when it exists but is
+/// malformed, not an object, or unreadable.
+///
+/// Not save_view_prefs(): that writes a value for every preference, pinning
+/// today's defaults for a user who never changed them, so a later release that
+/// improved a default would never reach them.
 bool stamp_wheel_mode(WheelMode mode);
 
-// Whether the cache directory shows NetVis has been used here before: a
-// recent.json, a session.json, or a cached layout (`*.nvl`). Needed because
-// view_prefs.json was written ONLY when a preference changed (no release before
-// #158 wrote it at startup), so a long-time user who never touched a setting has no
-// prefs file at all and looks exactly like a fresh install through it. Only the
-// cheap checks above; it never reads or parses any of them. `cache_dir` is a
-// parameter so tests can use a temp directory; production passes
-// layout_cache_dir().
+/// Whether the cache directory shows NetVis has been used here before: a
+/// recent.json, a session.json, or a cached layout (`*.nvl`), by existence only.
+/// Needed because view_prefs.json was once written only when a preference changed,
+/// so a long-time user who never touched a setting has no prefs file and looks
+/// exactly like a fresh install. `cache_dir` is a parameter so tests can use a temp
+/// directory; production passes layout_cache_dir().
 bool has_prior_user_data(const std::string& cache_dir);
 
-// What App::load_prefs should do about the #158 change of the wheel default.
+/// What App::load_prefs should do about the changed wheel default.
 enum class WheelDefaultAction : uint8_t {
-  // Nothing to say and nothing to write.
-  None,
-  // An existing user, whose wheel used to zoom and now pans: show the one-time
-  // notice and stamp_wheel_mode(), so it appears only once. Only `wheel_mode` is
-  // written; see stamp_wheel_mode for why that is not save_view_prefs().
+  None,  ///< nothing to say and nothing to write
+  /// An existing user whose wheel used to zoom and now pans: show the one-time
+  /// notice and stamp_wheel_mode(), so it appears only once.
   Notify,
-  // A fresh install: no notice (nothing changed for them), but stamp_wheel_mode()
-  // so the NEXT launch finds a file with `wheel_mode` and does not mistake a user
-  // who has since opened a model (and so has a recent.json) for an upgrade.
+  /// A fresh install: no notice, but stamp_wheel_mode() so the NEXT launch does
+  /// not mistake this user — who may since have a recent.json — for an upgrade.
   Stamp,
 };
 
-// Pure decision from what load_view_prefs() reported and whether
-// has_prior_user_data() found anything. `prior_user_data` only matters when there
-// is no prefs file, so a caller may pass false without probing when
-// `info.file_present`.
+/// `prior_user_data` only matters when there is no prefs file, so a caller may pass
+/// false without probing when `info.file_present`.
 WheelDefaultAction wheel_default_action(const ViewPrefsLoadInfo& info,
                                         bool prior_user_data);
 
-// Read view_prefs.json OVER `base`. Every key that is absent, of the wrong type,
-// or out of range leaves the corresponding field of `base` untouched — so an
-// older prefs file written before a key existed loads as "keep the current
-// default" rather than as a zeroed field, and a corrupt file degrades to `base`
-// entirely instead of throwing across the view/engine boundary.
+/// Read view_prefs.json OVER `base`. Every key that is absent, wrongly typed or out
+/// of range leaves `base`'s field untouched, so an older file loads as "keep the
+/// current default" and a corrupt one degrades to `base` instead of throwing.
 ViewPrefs load_view_prefs(const ViewPrefs& base);
-// Same, and reports what it found in `info` (may be null). There is deliberately
-// no default argument: `load_view_prefs()` below must stay unambiguous.
+/// Same, and reports what it found in `info` (may be null). No default argument, so
+/// the overload below stays unambiguous.
 ViewPrefs load_view_prefs(const ViewPrefs& base, ViewPrefsLoadInfo* info);
+/// Load view_prefs.json over a default-constructed ViewPrefs.
 inline ViewPrefs load_view_prefs() { return load_view_prefs(ViewPrefs{}); }
 
 }  // namespace netvis
