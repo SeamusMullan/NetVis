@@ -9,9 +9,12 @@
 // matches the on-screen palette. Pure over published engine state (layout +
 // collapse + model); no ImGui, no payload reads.
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 #include "engine/LayoutEngine.h"
 #include "engine/NodeContent.h"
@@ -96,6 +99,20 @@ void App::export_view_svg(const std::string& path) {
                   e.p0.x, e.p0.y, e.p1.x, e.p1.y, e.p2.x, e.p2.y, e.p3.x, e.p3.y,
                   edge_col);
     svg += buf;
+    // The arrowhead the canvas draws, at the end the data goes to.
+    if ((e.piece & (e.reversed ? kEdgeFirst : kEdgeLast)) == 0) continue;
+    const Vec2 tip = e.reversed ? e.p0 : e.p3;
+    const Vec2 from = e.reversed ? e.p1 : e.p2;
+    float dx = tip.x - from.x, dy = tip.y - from.y;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1e-3f) continue;
+    dx *= kArrowLen / len;
+    dy *= kArrowLen / len;
+    std::snprintf(buf, sizeof(buf),
+                  "<path d=\"M %.1f %.1f L %.1f %.1f L %.1f %.1f Z\" fill=\"%s\"/>\n", tip.x,
+                  tip.y, tip.x - dx - dy * 0.45f, tip.y - dy + dx * 0.45f,
+                  tip.x - dx + dy * 0.45f, tip.y - dy - dx * 0.45f, edge_col);
+    svg += buf;
   }
 
   // Node boxes: body rect + colored header strip + op label.
@@ -103,6 +120,63 @@ void App::export_view_svg(const std::string& path) {
   const char* border = dark ? "#14161a" : "#788090";
   const char* text_col = dark ? "#ebeef2" : "#181c24";
   const char* muted_col = dark ? "#96a0af" : "#5a6478";
+
+  // The boxes were measured with the app's fonts, but a viewer may fall back to a wider
+  // one. So the text is a little smaller than on the canvas, and every line states its
+  // width: browsers fit the line to that, while librsvg ignores it and needs the room.
+  constexpr float kTitlePx = kNodeTitlePx - 2.0f, kRowPx = kNodeRowPx - 2.0f;
+  auto width = [](ImFont* f, float px, std::string_view t) {
+    return f == nullptr || t.empty()
+               ? 0.0f
+               : f->CalcTextSizeA(px, FLT_MAX, 0.0f, t.data(), t.data() + t.size()).x;
+  };
+  constexpr const char* kFamily = "system-ui, Segoe UI, DejaVu Sans, sans-serif";
+  auto text = [&](float x, float y, float px, float fit, const char* col, std::string_view t,
+                  const char* extra = "") {
+    if (t.empty()) return;
+    svg += "<text x=\"";
+    std::snprintf(buf, sizeof(buf), "%.1f\" y=\"%.1f\" font-size=\"%.0f\" fill=\"%s\"", x, y, px,
+                  col);
+    svg += buf;
+    if (fit > 0.0f) {
+      std::snprintf(buf, sizeof(buf), " textLength=\"%.1f\" lengthAdjust=\"spacingAndGlyphs\"", fit);
+      svg += buf;
+    }
+    svg += extra;
+    svg += " font-family=\"";
+    svg += kFamily;
+    svg += "\">";
+    svg += xml_escape(t);
+    svg += "</text>\n";
+  };
+
+  // Tensor shapes on the edges. As on the canvas, one that would cover another is left
+  // out; the whole graph is written here, so taken space is kept as coarse cells.
+  if (gi < model->graphs.size()) {
+    const auto& values = model->graphs[gi].values;
+    std::unordered_set<uint64_t> taken;
+    std::string halo = " stroke=\"";
+    halo += dark ? "#1e2228" : "#f4f6f9";
+    halo += "\" stroke-width=\"4\" paint-order=\"stroke\"";
+    for (const EdgeCurve& e : layout->edges) {
+      if ((e.piece & kEdgeLabel) == 0 || e.value_index >= values.size()) continue;
+      char label[48];
+      const std::string_view t = edge_label(values[e.value_index], label);
+      if (t.empty()) continue;
+      const float tw = width(fonts().small, kEdgeLabelPx, t);
+      const float cx = (e.p0.x + 3.0f * (e.p1.x + e.p2.x) + e.p3.x) / 8.0f;
+      const float cy = (e.p0.y + 3.0f * (e.p1.y + e.p2.y) + e.p3.y) / 8.0f;
+      constexpr float kCell = 14.0f;
+      const auto cell = [](float v) { return static_cast<int32_t>(std::floor(v / kCell)); };
+      const uint64_t row = static_cast<uint64_t>(static_cast<uint32_t>(cell(cy))) << 32;
+      const int32_t c0 = cell(cx - tw * 0.5f), c1 = cell(cx + tw * 0.5f);
+      bool free = true;
+      for (int32_t c = c0; c <= c1; ++c) free = free && taken.count(row | static_cast<uint32_t>(c)) == 0;
+      if (!free) continue;
+      for (int32_t c = c0; c <= c1; ++c) taken.insert(row | static_cast<uint32_t>(c));
+      text(cx - tw * 0.5f, cy + kEdgeLabelPx * 0.35f, kEdgeLabelPx, tw, muted_col, t, halo.c_str());
+    }
+  }
   const NodeContentBuilder content(*model, gi, s.collapse(),
                                    NodeContentOptions::from_bits(layout->style));
   for (const NodeBox& b : layout->boxes) {
@@ -124,6 +198,8 @@ void App::export_view_svg(const std::string& path) {
                                              model->graphs[gi].nodes[ni]);
           }
         }
+      } else if (dn.is_io()) {
+        cat = OpCategory::IO;
       } else if (gi < model->graphs.size() &&
                  dn.ir_node < model->graphs[gi].nodes.size()) {
         const ir::Node& node = model->graphs[gi].nodes[dn.ir_node];
@@ -169,34 +245,21 @@ void App::export_view_svg(const std::string& path) {
     // the same lines the canvas draws below it.
     const NodeContent c = content.build(b.display_id < disp.size() ? disp[b.display_id]
                                                                    : DisplayNode{});
-    auto text = [&](float x, float y, float px, const char* col, const std::string& t,
-                    const std::string& after, const char* after_col) {
-      std::snprintf(buf, sizeof(buf),
-                    "<text x=\"%.1f\" y=\"%.1f\" font-family=\"system-ui, Segoe UI, DejaVu Sans, sans-serif\" "
-                    "font-size=\"%.0f\" fill=\"%s\">",
-                    x, y, px, col);
-      svg += buf;
-      svg += xml_escape(t);
-      if (!after.empty()) {
-        std::snprintf(buf, sizeof(buf), "%s<tspan fill=\"%s\">", t.empty() ? "" : " ", after_col);
-        svg += buf;
-        svg += xml_escape(after);
-        svg += "</tspan>";
-      }
-      svg += "</text>\n";
-    };
+    const float left = b.pos.x + kNodePadX;
     const std::string title_col = hex_color(readable_label_color(st.color, st.color));
-    text(b.pos.x + kNodePadX, b.pos.y + kNodeHeaderH * 0.5f + 5.0f, kNodeTitlePx - 2.0f,
-         title_col.c_str(), c.title, {}, muted_col);
-    // The box was measured with the app's font; a viewer may fall back to a wider one.
-    constexpr float kSvgRowPx = kNodeRowPx - 2.0f;
+    text(left, b.pos.y + kNodeHeaderH * 0.5f + 5.0f, kTitlePx,
+         width(fonts().bold, kTitlePx, c.title), title_col.c_str(), c.title);
+    ImFont* small = fonts().small;
     float y = b.pos.y + kNodeHeaderH + kNodeBodyPadY + kNodeRowPx;
     if (!c.subtitle.empty()) {
-      text(b.pos.x + kNodePadX, y, kSvgRowPx, muted_col, c.subtitle, {}, muted_col);
+      text(left, y, kRowPx, width(small, kRowPx, c.subtitle), muted_col, c.subtitle);
       y += kNodeRowH;
     }
     for (const NodeRow& r : c.rows) {
-      text(b.pos.x + kNodePadX, y, kSvgRowPx, text_col, r.name, r.value, muted_col);
+      const float name_w = width(small, kNodeRowPx, r.name);
+      text(left, y, kRowPx, width(small, kRowPx, r.name), text_col, r.name);
+      text(left + (name_w > 0.0f ? name_w + kNodeRowGap : 0.0f), y, kRowPx,
+           width(small, kRowPx, r.value), muted_col, r.value);
       y += kNodeRowH;
     }
   }

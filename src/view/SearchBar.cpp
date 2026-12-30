@@ -134,16 +134,20 @@ void resolve_hit(App& app, const SearchEntry& e) {
     app.enter_subgraph(e.graph);
   }
 
-  int32_t node = node_index_for_hit(*model, e);
-  if (node < 0) {
+  // A model input or output has its own box; go there, not to the operator beside it.
+  int32_t disp = e.kind == SearchKind::Value
+                     ? panel_detail::display_index_for_io(session.collapse(), e.ref)
+                     : -1;
+  const int32_t node = disp >= 0 ? -1 : node_index_for_hit(*model, e);
+  if (disp < 0 && node < 0) {
     app.view().search_open = false;
     return;
   }
 
   // Locate the display node; if it resolved to a collapsed group, expand it so
   // the leaf becomes visible, then re-resolve to the now-visible leaf.
-  int32_t disp = panel_detail::display_index_for_node(session.collapse(),
-                                                     static_cast<uint32_t>(node));
+  if (disp < 0)
+    disp = panel_detail::display_index_for_node(session.collapse(), static_cast<uint32_t>(node));
   const auto& display = session.collapse().display_nodes();
   if (disp >= 0 && static_cast<size_t>(disp) < display.size() &&
       display[disp].is_group && !display[disp].expanded) {

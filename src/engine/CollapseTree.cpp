@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "core/Hash.h"
@@ -177,6 +178,7 @@ std::vector<uint32_t> topo_order(const ir::Graph& g) {
 void CollapseTree::build(const ir::Model& model, uint32_t graph_index) {
   groups_.clear();
   display_.clear();
+  io_.clear();
   expanded_.clear();
   structure_hash_ = 0;
   model_ = &model;
@@ -350,6 +352,18 @@ void CollapseTree::build(const ir::Model& model, uint32_t graph_index) {
     }
   }
 
+  if (show_io_) {
+    auto add = [&](uint32_t value, bool output) {
+      if (value >= g.values.size()) return;
+      DisplayNode d;
+      d.io_value = value;
+      d.io_output = output;
+      io_.push_back(d);
+    };
+    for (uint32_t v : true_graph_inputs(g)) add(v, false);
+    for (uint32_t v : g.graph_outputs) add(v, true);
+  }
+
   // Default: everything EXPANDED, so the initial view shows every node (parity
   // with Netron). Repeated-block groups are still detected and can be collapsed
   // on demand (double-click), but we never hide nodes by default — a prior
@@ -404,6 +418,7 @@ void CollapseTree::rebuild_display(const ir::Graph& g) {
       display_.push_back(d);
     }
   }
+  display_.insert(display_.end(), io_.begin(), io_.end());
 }
 
 // ---------------------------------------------------------------------------
@@ -476,7 +491,18 @@ uint64_t CollapseTree::collapse_hash() const {
     uint8_t bit = expanded_[i] ? 1u : 0u;
     h.bytes(&bit, 1);
   }
+  if (show_io_) h.u64(io_.size());
   return h.value();
+}
+
+std::vector<uint32_t> true_graph_inputs(const ir::Graph& g) {
+  std::unordered_set<uint32_t> weights;
+  weights.reserve(g.initializers.size());
+  for (const ir::TensorRef& t : g.initializers) weights.insert(t.name.id);
+  std::vector<uint32_t> out;
+  for (uint32_t v : g.graph_inputs)
+    if (v < g.values.size() && weights.count(g.values[v].name.id) == 0) out.push_back(v);
+  return out;
 }
 
 }  // namespace netvis

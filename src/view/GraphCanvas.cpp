@@ -306,6 +306,12 @@ void fill_label(const App& app, uint32_t display_id, NodeLabel& out) {
         }
       }
     }
+  } else if (dn.is_io()) {
+    out.cat = OpCategory::IO;
+    const uint32_t gi = s.current_graph();
+    if (m != nullptr && gi < m->graphs.size() && dn.io_value < m->graphs[gi].values.size())
+      out.primary = m->str(m->graphs[gi].values[dn.io_value].name);
+    if (out.primary.empty()) out.primary = dn.io_output ? "output" : "input";
   } else if (m != nullptr) {
     uint32_t gi = s.current_graph();
     if (gi < m->graphs.size()) {
@@ -319,6 +325,16 @@ void fill_label(const App& app, uint32_t display_id, NodeLabel& out) {
     }
   }
   if (out.primary.empty()) out.primary = "node";
+}
+
+// A filled arrowhead with its tip at `tip`, pointing along `dir`.
+void add_arrowhead(ImDrawList* dl, ImVec2 tip, ImVec2 dir, float len, ImU32 col) {
+  const float d = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+  if (d < 1e-3f) return;
+  const ImVec2 u(dir.x / d * len, dir.y / d * len);
+  const float w = 0.45f;  // half width, as a part of the length
+  dl->AddTriangleFilled(tip, ImVec2(tip.x - u.x - u.y * w, tip.y - u.y + u.x * w),
+                        ImVec2(tip.x - u.x + u.y * w, tip.y - u.y - u.x * w), col);
 }
 
 struct CanvasIndexCache {
@@ -405,16 +421,18 @@ int64_t search_pulse_box(ModelSession& session, const LayoutResult& layout,
   const uint32_t entry = hits[static_cast<size_t>(idx)].entry;
   if (entry >= si.entries().size()) return c.box;
   const SearchEntry& se = si.entries()[entry];
-  if (se.kind != SearchKind::Node) return c.box;
+  int32_t io = -1;
+  if (se.kind == SearchKind::Value && se.graph == session.current_graph())
+    io = panel_detail::display_index_for_io(session.collapse(), se.ref);
+  if (se.kind != SearchKind::Node && io < 0) return c.box;
 
-  // Map the hit's IR node to its display box. Only leaf display nodes carry an
-  // ir_node, which is the old loop's `!dn.is_group` test unchanged.
+  // Map the hit to its display box: an operator, or a model input or output.
   const auto& disp = session.collapse().display_nodes();
   for (size_t i = 0; i < layout.boxes.size(); ++i) {
     const uint32_t did = layout.boxes[i].display_id;
     if (did >= disp.size()) continue;
     const DisplayNode& dn = disp[did];
-    if (!dn.is_group && dn.ir_node == se.ref) {
+    if (io >= 0 ? did == static_cast<uint32_t>(io) : dn.is_leaf() && dn.ir_node == se.ref) {
       c.box = static_cast<int64_t>(i);
       break;
     }
@@ -982,6 +1000,15 @@ void draw_graph_canvas(App& app) {
       vs.edge_tooltips && canvas_hovered && hover_box < 0 && zoom >= kZoomFlat;
   int32_t hover_edge = -1;
   float hover_edge_d2 = FLT_MAX;
+  // Shape labels are drawn after every edge, so that no line runs through one.
+  struct PendingLabel {
+    ImVec2 center;
+    uint32_t value;
+    ImU32 col;
+  };
+  static std::vector<PendingLabel> edge_labels;  // main thread only; keeps its buffer
+  edge_labels.clear();
+  const bool want_labels = zoom > kZoomFull && fonts.small != nullptr;
   const float kEdgePickPx = 6.0f;  // pointer must be within this many px of a curve
   // #99: ascending candidate indices, so edges still emit in layout order — the
   // grid de-duplicates an edge spanning several cells precisely so this holds.
@@ -1028,6 +1055,22 @@ void draw_graph_canvas(App& app) {
         break;
     }
 
+    // The arrow points where the data goes, which is up for an edge that closes a cycle.
+    // Only a bezier can arrive at an angle; the last leg of the Manhattan path is vertical.
+    if (zoom >= kZoomMid && (e.piece & (e.reversed ? kEdgeFirst : kEdgeLast)) != 0) {
+      const ImVec2 tip = e.reversed ? p0 : p3;
+      ImVec2 dir(0.0f, e.reversed ? -1.0f : 1.0f);
+      if (vs.edge_routing == 2) dir = e.reversed ? p0 - p3 : p3 - p0;
+      else if (vs.edge_routing != 1) dir = e.reversed ? p0 - p1 : p3 - p2;
+      add_arrowhead(dl, tip, dir, kArrowLen * zoom, touches_hover ? ec : with_alpha_mul(ec, 1.4f));
+    }
+    if (want_labels && !edge_dim && (e.piece & kEdgeLabel) != 0 && e.value_index != UINT32_MAX) {
+      const bool curved = vs.edge_routing != 1 && vs.edge_routing != 2;
+      edge_labels.push_back({curved ? ImBezierCubicCalc(p0, p1, p2, p3, 0.5f)
+                                    : ImVec2((p0.x + p3.x) * 0.5f, (p0.y + p3.y) * 0.5f),
+                             e.value_index, touches_hover ? col_edge_hi : col_text_muted});
+    }
+
     // #18: track the nearest edge under the cursor (screen space). Hit-test uses
     // the bezier approximation regardless of routing (close enough for picking).
     if (want_edge_hover) {
@@ -1036,6 +1079,33 @@ void draw_graph_canvas(App& app) {
         hover_edge_d2 = d2;
         hover_edge = static_cast<int32_t>(edge_idx);
       }
+    }
+  }
+
+  // Tensor shapes on the edges, as Netron prints them. A label that would cover another
+  // one is left out: a pile of them says nothing, and the tooltip still has the shape.
+  if (const ir::Model* m = session.model();
+      m != nullptr && !edge_labels.empty() && session.current_graph() < m->graphs.size()) {
+    const auto& values = m->graphs[session.current_graph()].values;
+    constexpr size_t kMaxLabels = 512;  // the overlap test is quadratic
+    static std::vector<ImRect> placed;
+    placed.clear();
+    const float px = kEdgeLabelPx * zoom;
+    for (const PendingLabel& l : edge_labels) {
+      if (placed.size() >= kMaxLabels) break;
+      if (l.value >= values.size()) continue;
+      char buf[48];
+      const std::string_view t = edge_label(values[l.value], buf);
+      if (t.empty()) continue;
+      const ImVec2 ts =
+          fonts.small->CalcTextSizeA(px, FLT_MAX, 0.0f, t.data(), t.data() + t.size());
+      const ImVec2 at(l.center.x - ts.x * 0.5f, l.center.y - ts.y * 0.5f);
+      const ImRect r(ImVec2(at.x - 3.0f * zoom, at.y), ImVec2(at.x + ts.x + 3.0f * zoom, at.y + ts.y));
+      if (std::any_of(placed.begin(), placed.end(), [&](const ImRect& q) { return q.Overlaps(r); }))
+        continue;
+      placed.push_back(r);
+      dl->AddRectFilled(r.Min, r.Max, with_alpha_mul(col_canvas_bg, 0.85f), 3.0f * zoom);
+      dl->AddText(fonts.small, px, at, l.col, t.data(), t.data() + t.size());
     }
   }
 
@@ -1272,7 +1342,7 @@ void draw_graph_canvas(App& app) {
     const auto& disp = session.collapse().display_nodes();
     if (static_cast<size_t>(disp_id) >= disp.size()) return;
     const DisplayNode& dn = disp[static_cast<size_t>(disp_id)];
-    if (!dn.is_group) nav_record_focus(app, dn.ir_node);
+    if (dn.is_leaf()) nav_record_focus(app, dn.ir_node);
   };
 
   if (canvas_hovered) {
@@ -1324,7 +1394,7 @@ void draw_graph_canvas(App& app) {
       if (cm != nullptr && cgi < cm->graphs.size() &&
           static_cast<size_t>(vs.selected_display) < cdisp.size()) {
         const DisplayNode& cdn = cdisp[static_cast<size_t>(vs.selected_display)];
-        if (!cdn.is_group && cdn.ir_node < cm->graphs[cgi].nodes.size() &&
+        if (cdn.is_leaf() && cdn.ir_node < cm->graphs[cgi].nodes.size() &&
             ImGui::MenuItem("Copy as JSON")) {
           const ir::Graph& cg = cm->graphs[cgi];
           std::string js =
@@ -1341,7 +1411,7 @@ void draw_graph_canvas(App& app) {
         // #15 path-between + #19 pin operate on a leaf node's STABLE IR index (a
         // display id would be repointed by a later collapse/expand — see #15 in
         // GraphNav.h). vs.nav is non-null here (ensure_nav ran before the canvas).
-        if (!dn.is_group && vs.nav) {
+        if (dn.is_leaf() && vs.nav) {
           ImGui::Separator();
           if (ImGui::MenuItem("Path: set as A"))
             vs.nav->path_a = static_cast<int32_t>(dn.ir_node);

@@ -60,6 +60,9 @@ uint32_t resolve_edge_value(const ir::Graph& g, const ir::Range& r, uint32_t slo
 /// node for that group. Returns -1 if not currently displayed.
 int32_t display_index_for_node(const CollapseTree& collapse, uint32_t ir_node);
 
+/// The display index of the graph input or output box for a value, or -1 if it has none.
+int32_t display_index_for_io(const CollapseTree& collapse, uint32_t value_index);
+
 /// The key an attribute filter is tied to: "typed against THIS node of THIS graph".
 /// PropertiesPanel clears ViewState::attr_filter whenever the node it draws no longer
 /// has this key; whoever restores a filter together with a selection (a loaded view

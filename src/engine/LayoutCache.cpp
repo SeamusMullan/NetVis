@@ -46,8 +46,10 @@ namespace {
 //       is most real exports. Without this bump a stale .nvl would hide it.
 //   v7: `style` (what the boxes show) joined the key and the header, and box sizes
 //       now follow the node's content instead of a fixed two-line height.
+//   v8: a long edge is several EdgeCurve pieces (new `piece` field), and graph inputs
+//       and outputs have boxes.
 constexpr uint32_t kMagic = 0x4C56454Eu;  // "NEVL" little-endian
-constexpr uint32_t kVersion = 7;
+constexpr uint32_t kVersion = 8;
 
 // On-disk header. POD, written/read verbatim. All fields little-endian on the
 // platforms we target (x86-64 / arm64); the cache is machine-local so we do not

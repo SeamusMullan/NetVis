@@ -38,6 +38,13 @@ struct DisplayNode {
   uint32_t group_index = UINT32_MAX;  // into CollapseTree::groups if is_group
   uint32_t ir_node = UINT32_MAX;      // into Graph::nodes if leaf
   bool expanded = false;              // groups only
+  uint32_t io_value = UINT32_MAX;     // into Graph::values if a graph input or output
+  bool io_output = false;             // with io_value: an output rather than an input
+
+  /// A graph input or output: a box with no operator behind it.
+  bool is_io() const { return io_value != UINT32_MAX; }
+  /// An operator, so `ir_node` is set. "Not a group" is not enough to know that.
+  bool is_leaf() const { return !is_group && !is_io(); }
 };
 
 /// Detects repeated blocks in one graph and owns the expand/collapse state that
@@ -46,6 +53,10 @@ class CollapseTree {
  public:
   /// Build groups for one graph. Deterministic: the same graph groups the same way.
   void build(const ir::Model& model, uint32_t graph_index);
+
+  /// Also list the graph's inputs and outputs, after the operators; off by default.
+  /// Takes effect at the next build() and is part of collapse_hash().
+  void set_show_io(bool show) { show_io_ = show; }
 
   /// Groups detected by the last build(), in detection order.
   const std::vector<CollapseGroup>& groups() const { return groups_; }
@@ -91,6 +102,8 @@ class CollapseTree {
   std::vector<DisplayNode> display_;
   std::vector<bool> expanded_;  // per group
   uint64_t structure_hash_ = 0;
+  bool show_io_ = false;
+  std::vector<DisplayNode> io_;  // appended to display_ by every rebuild
 
   void rebuild_display(const ir::Graph& g);
   const ir::Model* model_ = nullptr;  // non-owning: valid only during a rebuild
@@ -102,5 +115,9 @@ class CollapseTree {
 /// independent of names and weights.
 uint64_t node_fingerprint(const ir::Model& model, const ir::Graph& g,
                           const ir::Node& n);
+
+/// The graph's inputs as value indices, without the weights that ONNX files of IR
+/// version 3 and older list there too.
+std::vector<uint32_t> true_graph_inputs(const ir::Graph& g);
 
 }  // namespace netvis

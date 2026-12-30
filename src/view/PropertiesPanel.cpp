@@ -33,6 +33,7 @@
 #include "parsers/gguf/GgufMetadata.h"  // #44: well-known GGUF KV grouping
 #include "view/App.h"
 #include "view/CostPanel.h"
+#include "view/GraphNav.h"
 #include "view/PanelHelpers.h"
 
 namespace netvis {
@@ -41,7 +42,6 @@ namespace {
 
 using panel_detail::copyable_text;
 using panel_detail::copyable_text_fmt;
-using panel_detail::display_index_for_node;
 using panel_detail::grouped_count;
 using panel_detail::human_bytes;
 using panel_detail::node_to_json;
@@ -69,19 +69,10 @@ void draw_value_row(App& app, const ir::Model& model, const ir::Graph& g,
 
   // Selectable so the whole row is a jump target.
   if (ImGui::Selectable(label.c_str(), false)) {
-    if (vi.producer >= 0) {
-      int32_t disp =
-          display_index_for_node(app.session().collapse(),
-                                 static_cast<uint32_t>(vi.producer));
-      if (disp >= 0) {
-        app.view().selected_display = disp;
-        app.view().selected_value = static_cast<int32_t>(value_idx);
-      }
-    } else {
-      // Graph input / initializer: no producer node to jump to; record the value
-      // selection so the canvas can still highlight the edge.
-      app.view().selected_value = static_cast<int32_t>(value_idx);
-    }
+    // To the operator that makes the value, or to the box of a model input. A weight has
+    // neither, so only the value selection is recorded.
+    app.view().selected_value = static_cast<int32_t>(value_idx);
+    nav_jump_to_value_producer(app, value_idx);
   }
   ImGui::PopID();
 }
@@ -394,6 +385,26 @@ void draw_properties_panel(App& app) {
     const char* btn = dn.expanded ? "Collapse" : "Expand";
     if (ImGui::Button(btn)) session.toggle_group(dn.group_index);
     draw_cost_section(app);  // per-instance + rolled-up (xN) group cost + totals
+    ImGui::End();
+    return;
+  }
+
+  // A graph input or output: the value it stands for.
+  if (dn.is_io() && session.current_graph() < model->graphs.size() &&
+      dn.io_value < model->graphs[session.current_graph()].values.size()) {
+    const ir::ValueInfo& v = model->graphs[session.current_graph()].values[dn.io_value];
+    const std::string_view name = model->str(v.name);
+    ImGui::SeparatorText(dn.io_output ? "Output" : "Input");
+    ImGui::TextUnformatted("name:     ");
+    ImGui::SameLine(0.0f, 0.0f);
+    copyable_text("ioname", name.empty() ? std::string_view("(unnamed)") : name);
+    ImGui::TextUnformatted("shape:    ");
+    ImGui::SameLine(0.0f, 0.0f);
+    copyable_text("ioshape", shape_string(v.shape));
+    ImGui::TextUnformatted("type:     ");
+    ImGui::SameLine(0.0f, 0.0f);
+    copyable_text("iotype", ir::dtype_name(v.dtype));
+    draw_cost_section(app);
     ImGui::End();
     return;
   }

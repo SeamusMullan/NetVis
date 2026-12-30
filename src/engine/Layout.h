@@ -30,13 +30,22 @@ struct NodeBox {
   int32_t layer = 0;  // layer (rank) the box was assigned to
 };
 
-/// A routed edge as a cubic bezier: p0 at the producer's bottom port, p3 at the
-/// consumer's top port, p1/p2 the vertical-ish control points.
+/// Which part of its edge an EdgeCurve is; a bit set.
+enum EdgePiece : uint8_t {
+  kEdgeFirst = 1,  ///< Starts at the upper box.
+  kEdgeLast = 2,   ///< Ends at the lower box.
+  kEdgeLabel = 4,  ///< Carries the edge's label, at its middle.
+};
+
+/// One piece of a routed edge as a cubic bezier. A short edge is one piece; a long one is
+/// several consecutive entries that join smoothly. The first p0 is the producer's bottom
+/// port, the last p3 the consumer's top port, and p1/p2 are the control points.
 struct EdgeCurve {
   uint32_t from_display_id = 0;
   uint32_t to_display_id = 0;
   Vec2 p0, p1, p2, p3;
   bool reversed = false;  // set if this edge was reversed to break a cycle
+  uint8_t piece = kEdgeFirst | kEdgeLast | kEdgeLabel;
   /// A representative IR value index (into the layout's graph), or UINT32_MAX.
   /// Display edges are deduped per (producer, consumer) display pair, so one curve
   /// may stand for several IR values; this holds the first, enough for the hover

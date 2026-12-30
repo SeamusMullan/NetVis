@@ -16,6 +16,7 @@
 #include "engine/Layout.h"
 #include "engine/LayoutEngine.h"
 #include "ir/IR.h"
+#include "layout_test_util.h"
 
 using namespace netvis;
 
@@ -212,11 +213,7 @@ TEST_CASE("constants are placed next to their consumer, not pinned to layer 0") 
   // layers. Assert the max vertical edge span stays small (a few rank gaps).
   REQUIRE(!r.edges.empty());
   float max_span = 0.0f;
-  for (const EdgeCurve& e : r.edges) {
-    float s = e.p3.y - e.p0.y;
-    if (s < 0) s = -s;
-    if (s > max_span) max_span = s;
-  }
+  for (float s : edge_spans(r)) max_span = std::max(max_span, s);
   // One layer gap = node height (40) + rank_sep (default 60) = 100. Allow a
   // couple of layers of slack; a pinned-constant hairball would be ~N*100.
   CHECK(max_span < 100.0f * 3.0f);

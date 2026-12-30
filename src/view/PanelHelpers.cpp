@@ -250,7 +250,7 @@ int32_t display_index_for_node(const CollapseTree& collapse, uint32_t ir_node) {
   // bounded by the collapsed view size, not the full 100k-node graph (spec §7.1).
   for (size_t i = 0; i < display.size(); ++i) {
     const DisplayNode& dn = display[i];
-    if (!dn.is_group && dn.ir_node == ir_node) return static_cast<int32_t>(i);
+    if (dn.is_leaf() && dn.ir_node == ir_node) return static_cast<int32_t>(i);
   }
   // Second pass: the node may be a member of a currently-collapsed group; jump to
   // the group instead so selection always lands on something on screen.
@@ -262,6 +262,14 @@ int32_t display_index_for_node(const CollapseTree& collapse, uint32_t ir_node) {
       if (member == ir_node) return static_cast<int32_t>(i);
     }
   }
+  return -1;
+}
+
+int32_t display_index_for_io(const CollapseTree& collapse, uint32_t value_index) {
+  const auto& display = collapse.display_nodes();
+  // The input and output boxes come last, so look from the back.
+  for (size_t i = display.size(); i-- > 0 && display[i].is_io();)
+    if (display[i].io_value == value_index) return static_cast<int32_t>(i);
   return -1;
 }
 

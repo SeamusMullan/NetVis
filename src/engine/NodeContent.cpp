@@ -168,6 +168,25 @@ std::string dims_string(const SmallVec<int64_t, 6>& shape) {
   return out;
 }
 
+std::string_view edge_label(const ir::ValueInfo& v, char (&buf)[48]) {
+  constexpr size_t kMaxChars = 20;  // "1×1500×1024" fits; a line of six dims does not
+  size_t len = 0, chars = 0;
+  for (size_t i = 0; i < v.shape.size(); ++i) {
+    char dim[24];
+    const int n = v.shape[i] < 0
+                      ? std::snprintf(dim, sizeof(dim), "?")
+                      : std::snprintf(dim, sizeof(dim), "%lld", static_cast<long long>(v.shape[i]));
+    const std::string_view times = i > 0 ? std::string_view(kTimes) : std::string_view();
+    chars += static_cast<size_t>(n) + (i > 0 ? 1 : 0);
+    if (chars > kMaxChars || len + times.size() + static_cast<size_t>(n) > sizeof(buf)) return {};
+    std::copy(times.begin(), times.end(), buf + len);
+    len += times.size();
+    std::copy(dim, dim + n, buf + len);
+    len += static_cast<size_t>(n);
+  }
+  return {buf, len};
+}
+
 std::string elide_middle(std::string_view s, size_t max_chars) {
   const size_t len = utf8_length(s);
   if (len <= max_chars) return std::string(s);
@@ -233,6 +252,12 @@ NodeContent NodeContentBuilder::build(const DisplayNode& d) const {
       c.subtitle = kTimes + std::to_string(g.instances);
     }
     if (c.title.empty()) c.title = "node";
+    return c;
+  }
+  if (d.is_io()) {
+    if (graph_ != nullptr && d.io_value < graph_->values.size())
+      c.title = elide_middle(model_.str(graph_->values[d.io_value].name), kMaxTitleChars);
+    if (c.title.empty()) c.title = d.io_output ? "output" : "input";
     return c;
   }
   if (graph_ == nullptr || d.ir_node >= graph_->nodes.size()) {

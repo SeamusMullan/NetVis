@@ -83,6 +83,7 @@ void ModelSession::open_async(const std::string& path) {
   model_.reset();
   layout_.reset();
   collapse_ = CollapseTree{};
+  collapse_.set_show_io(true);  // as Netron does
   search_ = SearchIndex{};
   current_graph_ = 0;
   graph_stack_.clear();
