@@ -41,4 +41,10 @@ LayoutResult compute_layout(const ir::Model& model, uint32_t graph_index,
                             const LayoutParams& params = {},
                             ProgressSink* progress = nullptr);
 
+/// The world point a freshly opened graph should show: the centre of the topmost
+/// nodes fed by a model input, or of the first layer when the graph has no inputs.
+/// `layout` must be the layout of `collapse`'s current display list.
+Vec2 opening_anchor(const ir::Graph& g, const CollapseTree& collapse,
+                    const LayoutResult& layout);
+
 }  // namespace netvis

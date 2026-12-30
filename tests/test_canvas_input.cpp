@@ -541,6 +541,41 @@ TEST_CASE("CanvasInput: pinned strip layout places chips left to right") {
   CHECK(b.box.max_x == b.box.min_x + 60.0f + 12.0f + 16.0f);
 }
 
+TEST_CASE("CanvasInput: opening_pose shows the input near the top of a tall graph") {
+  // World 0..200 x 0..5000 with the input box centred on (100, 20); canvas 1000x800.
+  const CamPose p = opening_pose(100.0f, 20.0f, 0.0f, 0.0f, 200.0f, 5000.0f, 1000.0f, 800.0f);
+  CHECK(p.zoom == 1.0f);
+  // Narrower than the canvas: centred. world 100 lands on x = 500.
+  CHECK(100.0f + p.pan_x == Approx(500.0f));
+  // Taller: the anchor cannot be centred without scrolling past the top, so the
+  // graph's top edge sits one margin below the canvas top.
+  CHECK(0.0f + p.pan_y == Approx(kOpeningMarginPx));
+}
+
+TEST_CASE("CanvasInput: opening_pose centres an input in the middle of a big graph") {
+  const CamPose p =
+      opening_pose(4000.0f, 3000.0f, 0.0f, 0.0f, 8000.0f, 9000.0f, 1000.0f, 800.0f);
+  CHECK(4000.0f + p.pan_x == Approx(500.0f));
+  CHECK(3000.0f + p.pan_y == Approx(400.0f));
+  // At the far corner the graph's edge stops one margin inside the canvas.
+  const CamPose q =
+      opening_pose(8000.0f, 9000.0f, 0.0f, 0.0f, 8000.0f, 9000.0f, 1000.0f, 800.0f);
+  CHECK(8000.0f + q.pan_x == Approx(1000.0f - kOpeningMarginPx));
+  CHECK(9000.0f + q.pan_y == Approx(800.0f - kOpeningMarginPx));
+}
+
+TEST_CASE("CanvasInput: opening_pose centres a small graph and survives bad input") {
+  const CamPose p = opening_pose(-20.0f, 0.0f, -50.0f, -10.0f, 50.0f, 90.0f, 1000.0f, 800.0f);
+  CHECK(0.0f + p.pan_x == Approx(500.0f));   // bounds centre x = 0
+  CHECK(40.0f + p.pan_y == Approx(400.0f));  // bounds centre y = 40
+  for (float bad : {kNaN, kInf, -kInf}) {
+    const CamPose b = opening_pose(bad, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 10.0f, 10.0f);
+    CHECK(b.pan_x == 0.0f);
+    CHECK(b.pan_y == 0.0f);
+    CHECK(b.zoom == 1.0f);
+  }
+}
+
 TEST_CASE("CanvasInput: pinned strip stops at the right edge but always places one") {
   // Canvas 200 wide: the right limit is 100 + 200 - 6 = 294.
   PinnedStripLayout layout(100.0f, 0.0f, 200.0f, 16.0f);

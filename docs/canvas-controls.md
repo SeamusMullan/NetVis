@@ -31,13 +31,21 @@ fly-to animation.
 | Shift+Backspace, Ctrl+0 (Cmd+0 on macOS) | Actual size (100%) about the centre |
 | Arrow keys | Pan 40 px per press or repeat |
 | F | Fit the whole graph |
-| Home | Reset the camera to its origin state (zoom 100%, no pan) |
+| Home | Go to the opening view: 100% zoom at the model inputs |
+| Backspace | Leave a subgraph, back to its parent |
 | Esc | Close the search overlay, command palette and utility windows |
 
 Arrow keys and Shift+Up/Down stand aside while the search overlay or the command palette
 is open (they step through results there), and no single-key shortcut fires while a text
 field has focus. The same zoom and fit actions are in the View menu and the command
 palette.
+
+## Opening view
+
+A model opens at 100% zoom with its inputs on screen, as in Netron. A camera restored from
+the last session or loaded from a view file is kept instead. Until you move the view, it
+follows a window resize. Each subgraph keeps its own camera, so going back returns you to
+where you were.
 
 ## Scroll wheel preference
 
@@ -75,6 +83,8 @@ The Netron column is read from the source of `lutzroeder/netron@df0d2df` (`sourc
 | Zoom keys | Shift+Up x1.1, Shift+Down x0.9 | Shift+Up x1.1, Shift+Down /1.1 |
 | Actual size | Shift+Backspace | Shift+Backspace, Ctrl/Cmd+0 |
 | Zoom limits | 0.15 (or fit) to 1.4 | 0.02 to 4.0 |
+| Opening view | 100% at the model inputs | Same; Home returns to it |
+| Leave a subgraph | Backspace | Backspace, or the Back button above the canvas |
 | Toggle wheel mode | Cmd/Ctrl+M | View menu, Preferences, command palette |
 
 Deliberate differences:

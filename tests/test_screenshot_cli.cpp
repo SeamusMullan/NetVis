@@ -241,6 +241,16 @@ TEST_CASE("parse_screenshot_args: bad flag use is Usage and names the flag") {
     CHECK(has(r.error, "--screenshot"));
   }
   {
+    const ScreenshotArgs r = parse({"--screenshot", "o.png", "--home", "m"});
+    CHECK(r.status == ScreenshotExit::Ok);
+    CHECK(r.options.home);
+    CHECK_FALSE(r.options.fit);
+  }
+  {
+    const ScreenshotArgs r = parse({"--screenshot", "o.png", "--home", "--fit", "m"});
+    CHECK(r.status == ScreenshotExit::Usage);
+  }
+  {
     // A duplicate boolean is also a mistake.
     const ScreenshotArgs r = parse({"--screenshot", "o.png", "--fit", "--fit", "m"});
     CHECK(r.status == ScreenshotExit::Usage);

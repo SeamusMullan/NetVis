@@ -819,8 +819,7 @@ void App::handle_shortcuts() {
     view().request_fit = true;  // 'F' fits the whole graph next frame.
   }
   if (!typing && ImGui::IsKeyPressed(ImGuiKey_Home, false)) {
-    view().cam = Camera{};      // Home resets pan/zoom to identity.
-    view().animating = false;
+    view().request_home = true;  // back to the opening view
   }
   // #158 keyboard zoom/pan. These only set requests on the view; the canvas
   // applies them next frame about its own centre. The arrow-based keys yield to
@@ -869,6 +868,11 @@ void App::handle_shortcuts() {
   }
   if (!typing && io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
     nav_focus_forward(*this);
+  }
+  // Backspace leaves a subgraph (Netron's key). Shift+Backspace is actual size.
+  if (!typing && !io.KeyShift && !io.KeyCtrl && !io.KeyAlt &&
+      ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
+    leave_subgraph();
   }
   // #21 collapse/expand all repeated-block groups (no modifier; canvas focus).
   if (!typing && !io.KeyCtrl && !io.KeyAlt &&
@@ -1357,6 +1361,12 @@ void App::record_view_history() {
     vs.history_owner_graph = graph;
   }
 
+  // The camera has not been placed for this graph yet. Recording now would make the
+  // unplaced pose the first undo target.
+  if (tab->session->has_graph() &&
+      (vs.opened_generation != gen || vs.opened_graph != graph))
+    return;
+
   vs.history->push(capture_view(vs, *tab->session));
 }
 
@@ -1435,6 +1445,9 @@ size_t App::restore_last_session() {
     // is applied immediately — the canvas simply uses it once boxes exist.
     view().cam.pan = ImVec2(st.pan_x, st.pan_y);
     view().cam.zoom = st.zoom;
+    // An identity pose is a session written before the opening view existed (or a
+    // tab whose model never finished loading), not a place the user chose.
+    view().camera_restored = st.pan_x != 0.0f || st.pan_y != 0.0f || st.zoom != 1.0f;
     ++opened;
   }
   if (opened > 0 && s.active_tab < tabs_.size()) switch_tab(s.active_tab);
@@ -1882,6 +1895,23 @@ void App::apply_theme(bool dark) {
   // vendored header keeps ImGuiCol_NavHighlight as an alias for older callers.
   s.Colors[ImGuiCol_NavCursor] = dark ? ImVec4(0.40f, 0.70f, 0.98f, 1.00f)
                                       : ImVec4(0.18f, 0.44f, 0.78f, 1.00f);
+}
+
+void App::enter_subgraph(uint32_t graph_index) {
+  const ir::Model* m = session().model();
+  if (m == nullptr || graph_index >= m->graphs.size()) return;
+  view().selected_display = -1;
+  view().selected_value = -1;
+  view().animating = false;
+  session().push_graph(graph_index);
+}
+
+void App::leave_subgraph() {
+  if (session().graph_stack().empty()) return;
+  view().selected_display = -1;
+  view().selected_value = -1;
+  view().animating = false;
+  session().pop_graph();
 }
 
 // #104: re-apply the theme so a UI-scale edit takes effect in the same frame.

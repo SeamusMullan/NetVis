@@ -213,7 +213,7 @@ void draw_attributes(App& app, const ir::Model& model, const ir::Graph& g,
         ImGui::TextDisabled("subgraph");
         ImGui::SameLine();
         if (ImGui::SmallButton("Dive in") && v.graph >= 0) {
-          app.session().push_graph(static_cast<uint32_t>(v.graph));
+          app.enter_subgraph(static_cast<uint32_t>(v.graph));
         }
         break;
       }

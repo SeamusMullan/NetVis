@@ -80,8 +80,9 @@ std::vector<Command> build_commands(App& app) {
   add("Graph: Zoom in", [&v] { v.request_zoom_steps += 1; }, has_graph);
   add("Graph: Zoom out", [&v] { v.request_zoom_steps -= 1; }, has_graph);
   add("Graph: Actual size (100%)", [&v] { v.request_actual_size = true; }, has_graph);
-  add("Graph: Reset camera (Home)",
-      [&v] { v.cam = Camera{}; v.animating = false; }, has_model);
+  add("Graph: Go to the model inputs (Home)", [&v] { v.request_home = true; }, has_graph);
+  add("Graph: Back to the parent graph (Backspace)", [&app] { app.leave_subgraph(); },
+      !app.session().graph_stack().empty());
   add("Graph: Reload plugins", [&app] { app.reload_plugins(); });
 
   // Export.

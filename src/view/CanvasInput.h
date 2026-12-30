@@ -81,6 +81,14 @@ struct CamPose {
   float pan_x = 0.0f, pan_y = 0.0f, zoom = 1.0f;  ///< Screen pan and zoom.
 };
 
+/// Empty space kept around the graph by opening_pose, in screen pixels (Netron's).
+inline constexpr float kOpeningMarginPx = 100.0f;
+/// The camera a graph opens with: 100% zoom, `anchor` (world) centred, then pulled
+/// back so no more than kOpeningMarginPx of emptiness shows past the graph's edge.
+/// An axis that fits the canvas whole is centred. Non-finite input gives the identity.
+CamPose opening_pose(float anchor_x, float anchor_y, float min_x, float min_y,
+                     float max_x, float max_y, float canvas_w, float canvas_h);
+
 // --- Wheel -------------------------------------------------------------------
 
 /// One frame of raw wheel input, as the caller read it from ImGui.
