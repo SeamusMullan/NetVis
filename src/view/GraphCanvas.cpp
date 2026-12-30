@@ -24,13 +24,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <memory>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "imgui.h"
 #include "imgui_internal.h"  // ImBezierCubicClosestPoint (#18 edge hit-test)
 
 #include "engine/CostModel.h"    // #14: CostReport per-node flops (path weights)
+#include "engine/NodeContent.h"
 #include "engine/GraphAdjacency.h"  // #14: longest_cost_path
 #include "engine/OpCategory.h"
 #include "engine/SpatialIndex.h"  // #99: O(visible) box/edge queries
@@ -229,7 +232,7 @@ ImU32 with_alpha_mul(ImU32 col, float mul) {
   return ImGui::ColorConvertFloat4ToU32(c);
 }
 
-constexpr float kZoomFull = 0.70f;   ///< full node: labels + edge labels
+constexpr float kZoomFull = 0.50f;   ///< full node: labels + edge labels
 constexpr float kZoomMid = 0.30f;    ///< op_type text only
 constexpr float kZoomFlat = 0.08f;   ///< flat rect, no text
 // kMinZoom / kMaxZoom come from view/CanvasInput.h (via App.h) since #158; a
@@ -419,6 +422,45 @@ int64_t search_pulse_box(ModelSession& session, const LayoutResult& layout,
   return c.box;
 }
 
+// The text of the nodes on screen, built on first sight. Only nodes drawn at full
+// detail land here, so the map stays small on a 100k-node graph; it is dropped when
+// anything the text depends on changes, or when a long pan has filled it.
+const NodeContent& node_content(const ModelSession& s, const LayoutResult& layout,
+                                uint32_t display_id) {
+  struct Cache {
+    const ir::Model* model = nullptr;
+    uint64_t generation = 0, structure = 0, collapse = 0;
+    uint32_t graph = 0, style = 0;
+    std::unique_ptr<NodeContentBuilder> builder;
+    std::unordered_map<uint32_t, NodeContent> nodes;
+  };
+  static Cache c;  // main thread only
+  constexpr size_t kMaxNodes = 4096;
+  const uint64_t collapse = s.collapse().collapse_hash();
+  if (c.builder == nullptr || c.model != s.model() || c.generation != s.generation() ||
+      c.graph != s.current_graph() || c.structure != layout.structure_hash ||
+      c.collapse != collapse || c.style != layout.style) {
+    c.model = s.model();
+    c.generation = s.generation();
+    c.graph = s.current_graph();
+    c.structure = layout.structure_hash;
+    c.collapse = collapse;
+    c.style = layout.style;
+    c.builder = std::make_unique<NodeContentBuilder>(
+        *s.model(), s.current_graph(), s.collapse(),
+        NodeContentOptions::from_bits(layout.style));
+    c.nodes.clear();
+  }
+  const auto it = c.nodes.find(display_id);
+  if (it != c.nodes.end()) return it->second;
+  if (c.nodes.size() >= kMaxNodes) c.nodes.clear();
+  const auto& disp = s.collapse().display_nodes();
+  return c.nodes
+      .emplace(display_id, c.builder->build(display_id < disp.size() ? disp[display_id]
+                                                                     : DisplayNode{}))
+      .first->second;
+}
+
 // The row above the canvas while a subgraph is open: a Back button and the path from
 // the main graph. Without it the only way out of a subgraph is a key.
 void draw_graph_path(App& app) {
@@ -489,6 +531,7 @@ void draw_graph_canvas(App& app) {
   ImGuiIO& io = ImGui::GetIO();
 
   Camera& cam = vs.cam;
+  vs.canvas_size = canvas_size;
 
   // --- Input (#158: Netron-style navigation) ---------------------------------
   // Every decision below (pan or zoom, the anchor, the clamp, hostile deltas) is
@@ -661,6 +704,21 @@ void draw_graph_canvas(App& app) {
                (canvas_size.x != vs.home_canvas.x || canvas_size.y != vs.home_canvas.y)) {
       vs.request_home = true;  // untouched since it was placed: follow the resize
     }
+    // A re-layout of the same graph moved everything: put the held node back.
+    if (vs.held_display >= 0 && vs.held_from != layout) {
+      for (const NodeBox& b : layout->boxes) {
+        if (static_cast<int32_t>(b.display_id) != vs.held_display) continue;
+        if (vs.home_valid && cam.pan.x == vs.home_cam.pan.x &&
+            cam.pan.y == vs.home_cam.pan.y && cam.zoom == vs.home_cam.zoom) {
+          vs.request_home = true;  // still at the opening view: stay there
+        } else {
+          cam.pan.x = vs.held_screen.x - (b.pos.x + b.size.x * 0.5f) * cam.zoom;
+          cam.pan.y = vs.held_screen.y - b.pos.y * cam.zoom;
+        }
+        break;
+      }
+      vs.held_display = -1;
+    }
     const ir::Model* m = session.model();
     if (vs.request_home && m != nullptr && gi < m->graphs.size()) {
       const Vec2 a = opening_anchor(m->graphs[gi], session.collapse(), *layout);
@@ -746,6 +804,9 @@ void draw_graph_canvas(App& app) {
   // and still 6.9:1 / 5.4:1 once nav-dimming composites the body over the canvas.
   const ImU32 col_text_muted = dark ? IM_COL32(160, 168, 180, 255)
                                     : IM_COL32(90, 100, 116, 255);
+  // Row names on the node body. Never use it on the header: see #150 above.
+  const ImU32 col_row_name = dark ? IM_COL32(225, 230, 238, 255)
+                                  : IM_COL32(34, 38, 48, 255);
   const ImU32 col_border = dark ? IM_COL32(20, 22, 26, 220)
                                : IM_COL32(120, 128, 140, 220);
 
@@ -1078,13 +1139,6 @@ void draw_graph_canvas(App& app) {
       // Passing the body-over-canvas colour as the backdrop is what makes the
       // ratio the maths reports the ratio the user actually sees.
       //
-      // KNOWN GAP: text_px() floors the font at base*0.5, so between kZoomMid
-      // and ~0.35 the glyphs (7px) are marginally taller than the header strip
-      // (20*zoom) and a descender can cross onto the body, where this colour is
-      // the wrong one. Closing it means changing the header height or the font
-      // floor — a layout decision, not a contrast one — and at that zoom the
-      // op_type is 7px tall regardless, so it is left as-is rather than smuggled
-      // into a colour fix.
       const ImU32 col_label =
           readable_label_color(header, composite_over(body, col_canvas_bg));
 
@@ -1093,51 +1147,64 @@ void draw_graph_canvas(App& app) {
         dl->AddRectFilled(smin, smax, body, 3.0f);
         add_cue_rect(dl, smin, smax, header, 3.0f, style.pattern, 2.0f);
       } else {
-        // Rounded rect body + colored header strip.
-        const float rounding = 5.0f;
-        dl->AddRectFilled(smin, smax, body, rounding);
-        float header_h = std::min(20.0f * zoom, (smax.y - smin.y) * 0.5f);
-        ImVec2 hmax(smax.x, smin.y + header_h);
-        dl->AddRectFilled(smin, hmax, header, rounding,
-                          ImDrawFlags_RoundCornersTop);
+        // Rounded body and coloured header. A node with nothing below its op type is
+        // all header, like Netron's.
+        const float rounding = 5.0f * std::min(zoom, 1.0f);
+        const float header_h = std::min(kNodeHeaderH * zoom, smax.y - smin.y);
+        const bool has_body = smax.y - smin.y > header_h + 1.0f;
+        if (has_body) dl->AddRectFilled(smin, smax, body, rounding);
+        dl->AddRectFilled(smin, ImVec2(smax.x, smin.y + header_h), header, rounding,
+                          has_body ? ImDrawFlags_RoundCornersTop : ImDrawFlags_RoundCornersAll);
+        if (hovered && !has_body)
+          dl->AddRectFilled(smin, smax, IM_COL32(255, 255, 255, 40), rounding);
         // #104: the cue must be legible, so a non-solid pattern is stroked in
         // the category colour rather than the theme's neutral border. A dark
         // grey dash on a dark body is invisible, which would make accessible
-        // mode look enabled while encoding nothing.
+        // mode look enabled while encoding nothing. On a header-only box the colour
+        // is the fill, so the stroke takes the label's colour instead.
         const bool cued = style.pattern != CategoryPattern::Solid;
-        add_cue_rect(dl, smin, smax, cued ? header : col_border, rounding,
+        const ImU32 cue = has_body ? header : col_label;
+        add_cue_rect(dl, smin, smax, cued ? cue : col_border, rounding,
                      style.pattern, cued ? 1.5f : 1.0f);
 
-        // Text. High LOD draws both lines; mid LOD op_type only. Label sizes
-        // scale WITH zoom so text tracks the node box — the world-space node
-        // grows by `zoom`, so the glyphs must too. (A previous cap of
-        // min(zoom,1.0) froze text at its baked pixel size, making it shrink to
-        // an invisible speck relative to a zoomed-in node.) Clamp the upper size
-        // so the font atlas doesn't blur badly at extreme zoom.
-        auto text_px = [zoom](float base) {
-          return std::clamp(base * zoom, base * 0.5f, base * 3.0f);
+        // Text is sized in world units, so it always fits the box the layout measured.
+        // The canvas clips it, which matters only while a new layout is on its way.
+        auto text = [&](ImFont* f, float px, ImVec2 at, ImU32 col, std::string_view t) {
+          if (f != nullptr && !t.empty())
+            dl->AddText(f, px * zoom, at, col, t.data(), t.data() + t.size());
         };
-        // #99: the begin/end AddText overload takes the label views directly, so
-        // no NUL-terminated copy is materialized to draw a node. ImDrawList
-        // returns early when begin == end, so an empty line still draws nothing.
+        auto fade = [&](ImU32 col) { return dimmed ? with_alpha_mul(col, kDimAlpha) : col; };
+        const float left = smin.x + kNodePadX * zoom;
         dl->PushClipRect(smin, smax, true);
         if (zoom > kZoomFull) {
-          if (fonts.bold != nullptr)
-            dl->AddText(fonts.bold, text_px(16.0f),
-                        ImVec2(smin.x + 6.0f * zoom, smin.y + 2.0f * zoom),
-                        col_label, lab.primary.data(),
-                        lab.primary.data() + lab.primary.size());
-          if (fonts.small != nullptr && !lab.secondary.empty())
-            dl->AddText(fonts.small, text_px(12.0f),
-                        ImVec2(smin.x + 6.0f * zoom, smin.y + header_h + 2.0f),
-                        col_text_muted, lab.secondary.data(),
-                        lab.secondary.data() + lab.secondary.size());
+          const NodeContent& c = node_content(session, *layout, b.display_id);
+          text(fonts.bold, kNodeTitlePx,
+               ImVec2(left, smin.y + (kNodeHeaderH - kNodeTitlePx) * 0.5f * zoom), col_label,
+               c.title);
+          float y = smin.y + (kNodeHeaderH + kNodeBodyPadY + (kNodeRowH - kNodeRowPx) * 0.5f) * zoom;
+          if (!c.subtitle.empty()) {
+            text(fonts.small, kNodeRowPx, ImVec2(left, y), fade(col_text_muted), c.subtitle);
+            y += kNodeRowH * zoom;
+          }
+          for (const NodeRow& r : c.rows) {
+            float x = left;
+            if (!r.name.empty()) {
+              text(fonts.small, kNodeRowPx, ImVec2(x, y), fade(col_row_name), r.name);
+              x += fonts.small == nullptr
+                       ? 0.0f
+                       : fonts.small
+                                 ->CalcTextSizeA(kNodeRowPx * zoom, FLT_MAX, 0.0f, r.name.data(),
+                                                 r.name.data() + r.name.size())
+                                 .x +
+                             kNodeRowGap * zoom;
+            }
+            text(fonts.small, kNodeRowPx, ImVec2(x, y), fade(col_text_muted), r.value);
+            y += kNodeRowH * zoom;
+          }
         } else {
-          if (fonts.body != nullptr)
-            dl->AddText(fonts.body, text_px(14.0f),
-                        ImVec2(smin.x + 6.0f * zoom, smin.y + 2.0f * zoom),
-                        col_label, lab.primary.data(),
-                        lab.primary.data() + lab.primary.size());
+          text(fonts.body, kNodeTitlePx,
+               ImVec2(left, smin.y + (kNodeHeaderH - kNodeTitlePx) * 0.5f * zoom), col_label,
+               lab.primary);
         }
         dl->PopClipRect();
       }

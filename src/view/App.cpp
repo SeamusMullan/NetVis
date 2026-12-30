@@ -226,48 +226,70 @@ App::~App() {
 // job is queued). Captures the specific ModelSession* so a tab's layout always
 // measures against ITS model, never the active tab's.
 void App::install_size_fn(Tab& tab) {
-  ModelSession* sess = tab.session.get();
-  tab.session->set_size_fn([this, sess](const DisplayNode& dn) -> Vec2 {
-    const float kPadX = 24.0f;   // horizontal breathing room around the label
-    const float kLineH = 18.0f;  // one text line incl. leading
-    const float kPadY = 14.0f;   // vertical padding (header strip + margins)
-
-    std::string primary, secondary;
-    const ir::Model* m = sess->model();  // a Tab always holds a non-null session
-    if (dn.is_group) {
-      const auto& groups = sess->collapse().groups();
-      if (dn.group_index < groups.size()) {
-        const auto& g = groups[dn.group_index];
-        primary = g.label;
-        secondary = "x" + std::to_string(g.instances);
+  tab.session->set_size_fn_factory([this](const ir::Model& m, uint32_t graph,
+                                          const CollapseTree& collapse,
+                                          NodeContentOptions options) -> SizeFn {
+    auto builder = std::make_shared<NodeContentBuilder>(m, graph, collapse, options);
+    return [this, builder](const DisplayNode& dn) -> Vec2 {
+      const NodeContent c = builder->build(dn);
+      auto width = [](const ImFont* f, float px, const std::string& s) {
+        return s.empty() ? 0.0f
+                         : const_cast<ImFont*>(f)
+                               ->CalcTextSizeA(px, FLT_MAX, 0.0f, s.data(), s.data() + s.size())
+                               .x;
+      };
+      float w = width(fonts_.bold, kNodeTitlePx, c.title);
+      w = std::max(w, width(fonts_.small, kNodeRowPx, c.subtitle));
+      for (const NodeRow& r : c.rows) {
+        const float name = width(fonts_.small, kNodeRowPx, r.name);
+        w = std::max(w, name + (name > 0.0f ? kNodeRowGap : 0.0f) +
+                            width(fonts_.small, kNodeRowPx, r.value));
       }
-    } else if (m != nullptr) {
-      uint32_t gi = sess->current_graph();
-      if (gi < m->graphs.size()) {
-        const auto& nodes = m->graphs[gi].nodes;
-        if (dn.ir_node < nodes.size()) {
-          const auto& n = nodes[dn.ir_node];
-          primary = std::string(m->str(n.op_type));
-          secondary = std::string(m->str(n.name));
-        }
-      }
-    }
-    if (primary.empty()) primary = "node";
-
-    float w = 0.0f;
-    if (fonts_.body != nullptr) {
-      ImVec2 a = fonts_.bold->CalcTextSizeA(16.0f, FLT_MAX, 0.0f, primary.c_str());
-      ImVec2 b = fonts_.small->CalcTextSizeA(12.0f, FLT_MAX, 0.0f,
-                                             secondary.c_str());
-      w = std::max(a.x, b.x);
-    } else {
-      w = 8.0f * static_cast<float>(std::max(primary.size(), secondary.size()));
-    }
-    Vec2 out;
-    out.x = w + kPadX;
-    out.y = 2.0f * kLineH + kPadY;  // ~two lines: op_type + name/subtitle.
-    return out;
+      return Vec2{w + 2.0f * kNodePadX, c.height()};
+    };
   });
+}
+
+void App::sync_content_options() {
+  const ViewState& vs = view();
+  session().set_content_options(
+      NodeContentOptions{vs.node_weights, vs.node_attributes, vs.node_names});
+}
+
+void App::toggle_node_content(bool ViewState::*field) {
+  ViewState& vs = view();
+  vs.*field = !(vs.*field);
+  hold_view_for_relayout();
+  save_prefs();
+}
+
+// The boxes are about to change size, which moves every node. Remember one the user
+// is looking at, so the canvas can put it back where it was on screen.
+void App::hold_view_for_relayout() {
+  ViewState& vs = view();
+  const LayoutResult* l = session().layout();
+  if (l == nullptr || l->boxes.empty()) return;
+  const NodeBox* best = nullptr;
+  const ImVec2 mid = screen_to_world(
+      vs.cam, ImVec2(0, 0), ImVec2(vs.canvas_size.x * 0.5f, vs.canvas_size.y * 0.5f));
+  float best_d2 = FLT_MAX;
+  for (const NodeBox& b : l->boxes) {
+    if (static_cast<int32_t>(b.display_id) == vs.selected_display) {
+      best = &b;
+      break;
+    }
+    const float dx = b.pos.x + b.size.x * 0.5f - mid.x;
+    const float dy = b.pos.y + b.size.y * 0.5f - mid.y;
+    if (dx * dx + dy * dy < best_d2) {
+      best_d2 = dx * dx + dy * dy;
+      best = &b;
+    }
+  }
+  vs.held_display = static_cast<int32_t>(best->display_id);
+  vs.held_from = l;
+  vs.held_screen =
+      world_to_screen(vs.cam, ImVec2(0, 0),
+                      ImVec2(best->pos.x + best->size.x * 0.5f, best->pos.y));
 }
 
 // ---------------------------------------------------------------------------
@@ -651,6 +673,14 @@ void App::frame() {
         save_prefs();
       }
       ImGui::Separator();
+      // What node boxes show. The keys are Netron's.
+      if (ImGui::MenuItem("Attributes", "Ctrl+D", view().node_attributes))
+        toggle_node_content(&ViewState::node_attributes);
+      if (ImGui::MenuItem("Weights", "Ctrl+I", view().node_weights))
+        toggle_node_content(&ViewState::node_weights);
+      if (ImGui::MenuItem("Names", "Ctrl+U", view().node_names))
+        toggle_node_content(&ViewState::node_names);
+      ImGui::Separator();
       if (ImGui::MenuItem("Minimap", nullptr, &view().show_minimap)) save_prefs();
       // Layout-readability toggle (v0.2.0 Feature 2): hide constant/initializer
       // input edges + source boxes; consumers get a "+N" badge instead.
@@ -747,6 +777,7 @@ void App::frame() {
   // With a compute graph, the canvas owns the center; otherwise (GGUF / weight-
   // only files) we present the flat tensor table instead (spec §8.6).
   if (session().has_graph()) {
+    sync_content_options();
     // Refresh nav adjacency + display-space masks BEFORE the canvas reads them
     // (cheap no-op unless the nav cache key changed).
     ensure_nav(*this);
@@ -814,6 +845,11 @@ void App::handle_shortcuts() {
   // Ctrl+O opens a model (mirrors the File menu; a common muscle-memory chord).
   if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false)) {
     open_file_dialog();
+  }
+  if (!typing && io.KeyCtrl && !io.KeyShift && !io.KeyAlt) {
+    if (ImGui::IsKeyPressed(ImGuiKey_D, false)) toggle_node_content(&ViewState::node_attributes);
+    if (ImGui::IsKeyPressed(ImGuiKey_I, false)) toggle_node_content(&ViewState::node_weights);
+    if (ImGui::IsKeyPressed(ImGuiKey_U, false)) toggle_node_content(&ViewState::node_names);
   }
   if (!typing && !io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
     view().request_fit = true;  // 'F' fits the whole graph next frame.
@@ -964,6 +1000,7 @@ void App::open_file(const std::string& picked) {
   // model, while the very first Open (startup empty tab) loads in place.
   if (session().stage() != LoadStage::Empty || !session().path().empty())
     new_tab();
+  sync_content_options();      // before the pipeline asks for its first layout
   session().open_async(path);  // non-blocking (spec §4): pipeline kicks off.
   tabs_[active_tab_]->title = std::string(detail::basename_of(path));
   add_recent(path);
@@ -982,6 +1019,9 @@ ViewPrefs prefs_from_view(const ViewState& vs) {
   p.show_minimap = vs.show_minimap;
   p.show_layer_bands = vs.show_layer_bands;
   p.edge_tooltips = vs.edge_tooltips;
+  p.node_weights = vs.node_weights;
+  p.node_attributes = vs.node_attributes;
+  p.node_names = vs.node_names;
   p.cost_heatmap = vs.cost_heatmap;
   p.heatmap_log_scale = vs.heatmap_log_scale;
   p.heatmap_metric = vs.heatmap_metric;
@@ -1001,6 +1041,9 @@ void apply_prefs_to_view(const ViewPrefs& p, ViewState& vs) {
   vs.show_minimap = p.show_minimap;
   vs.show_layer_bands = p.show_layer_bands;
   vs.edge_tooltips = p.edge_tooltips;
+  vs.node_weights = p.node_weights;
+  vs.node_attributes = p.node_attributes;
+  vs.node_names = p.node_names;
   vs.cost_heatmap = p.cost_heatmap;
   vs.heatmap_log_scale = p.heatmap_log_scale;
   vs.heatmap_metric = p.heatmap_metric;
@@ -1879,6 +1922,10 @@ void App::apply_theme(bool dark) {
     set(ImGuiCol_Tab, 0.86f, 0.88f, 0.91f, 1.00f);
     set(ImGuiCol_TabSelected, 0.70f, 0.80f, 0.93f, 1.00f);
     set(ImGuiCol_TabHovered, 0.60f, 0.74f, 0.92f, 1.00f);
+    // Tabs of an unfocused dock keep ImGui's dark defaults otherwise, which puts
+    // this theme's dark text on dark blue.
+    set(ImGuiCol_TabDimmed, 0.88f, 0.90f, 0.93f, 1.00f);
+    set(ImGuiCol_TabDimmedSelected, 0.78f, 0.85f, 0.94f, 1.00f);
     set(ImGuiCol_Separator, 0.72f, 0.74f, 0.78f, 0.70f);
     set(ImGuiCol_ScrollbarBg, 0.92f, 0.93f, 0.95f, 1.00f);
     set(ImGuiCol_ScrollbarGrab, 0.72f, 0.74f, 0.78f, 1.00f);

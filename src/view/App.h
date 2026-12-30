@@ -220,6 +220,12 @@ struct ViewState {
   // #18: show a shape/dtype tooltip when hovering an edge (no click). Persisted.
   bool edge_tooltips = true;
 
+  // What node boxes show below the op type (see engine/NodeContent.h). Persisted;
+  // the defaults are Netron's.
+  bool node_weights = true;
+  bool node_attributes = false;
+  bool node_names = false;
+
   // --- v0.8.2 additions (append-only) ----------------------------------------
   // #53: persistent search-results panel visibility (dockable; distinct from the
   // transient Ctrl+F overlay). Its query is shared with the overlay via
@@ -345,9 +351,19 @@ struct ViewState {
   // The pose the last placement chose and the canvas size it was for. While the
   // camera still equals it, a resize places the camera again.
   bool home_valid = false;
+  // Keeping the view steady across a re-layout: the node to hold, where it was on the
+  // canvas, and the layout it was measured in (compared, never dereferenced).
+  int32_t held_display = -1;
+  const void* held_from = nullptr;
+  ImVec2 held_screen;
+  ImVec2 canvas_size;  // last frame's, for code that runs outside the canvas
   Camera home_cam;
   ImVec2 home_canvas;
 };
+
+/// Text sizes inside a node box at 100% zoom; the layout measures with the same ones.
+inline constexpr float kNodeTitlePx = 15.0f;
+inline constexpr float kNodeRowPx = 12.0f;
 
 /// Pre-baked font sizes for LOD text: below a threshold the canvas switches to
 /// no-text rather than drawing illegible glyphs.
@@ -474,6 +490,10 @@ class App {
   // --- v0.8.0 (#59) command palette ------------------------------------------
   /// App-global (not per-tab) open flag for the Ctrl+P command palette.
   bool& command_palette_open() { return command_palette_open_; }
+  /// Flip one of ViewState's node_* fields, keep the view steady, and persist it.
+  void toggle_node_content(bool ViewState::*field);
+  /// Call before a change that moves every node; see ViewState::held_display.
+  void hold_view_for_relayout();
   /// Open subgraph `graph_index` of the active model, or go back to its parent. Both
   /// clear the selection, whose display index belongs to the graph being left.
   void enter_subgraph(uint32_t graph_index);
@@ -571,6 +591,8 @@ class App {
   void poll_file_dialog();
 
   void install_size_fn(Tab& tab);
+  /// Hand the active tab's node_* settings to its session.
+  void sync_content_options();
 
   // --- #170 headless capture (implemented in App.cpp / AppScreenshot.cpp) ----
   // init() is init_with(path, {}). A capture uses hidden=true (invisible window, no

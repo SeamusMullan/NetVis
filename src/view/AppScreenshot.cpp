@@ -114,6 +114,10 @@ int App::capture_body(const ScreenshotOptions& opt, const ViewFile* view_file) {
 
   view().dark_theme = opt.dark_theme;
   apply_theme(opt.dark_theme);
+  view().node_weights = opt.node_content.weights;
+  view().node_attributes = opt.node_content.attributes;
+  view().node_names = opt.node_content.names;
+  sync_content_options();
   session().set_layout_cache_enabled(opt.use_layout_cache);
   tabs_[active_tab_]->title = screenshot_display_name(opt.model_path);
 

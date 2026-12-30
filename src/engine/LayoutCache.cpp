@@ -44,8 +44,10 @@ namespace {
 //       interior no longer stays pinned to the top of the drawing. Layers — and
 //       therefore positions — change for any graph that has such a cone, which
 //       is most real exports. Without this bump a stale .nvl would hide it.
+//   v7: `style` (what the boxes show) joined the key and the header, and box sizes
+//       now follow the node's content instead of a fixed two-line height.
 constexpr uint32_t kMagic = 0x4C56454Eu;  // "NEVL" little-endian
-constexpr uint32_t kVersion = 6;
+constexpr uint32_t kVersion = 7;
 
 // On-disk header. POD, written/read verbatim. All fields little-endian on the
 // platforms we target (x86-64 / arm64); the cache is machine-local so we do not
@@ -57,9 +59,16 @@ struct Header {
   uint64_t collapse_hash;
   uint64_t node_count;
   uint64_t edge_count;
+  uint64_t style;  // 64-bit so the struct has no padding bytes
   float bounds_min_x, bounds_min_y;
   float bounds_max_x, bounds_max_y;
 };
+
+std::string cache_file_name(uint64_t structure_hash, uint64_t collapse_hash,
+                            uint32_t style) {
+  return std::to_string(structure_hash) + "_" + std::to_string(collapse_hash) + "_" +
+         std::to_string(style) + ".nvl";
+}
 
 std::string home_dir() {
   if (const char* h = std::getenv("HOME")) return h;
@@ -95,11 +104,10 @@ std::string layout_cache_dir() {
 // load_cached_layout
 // ---------------------------------------------------------------------------
 Result<LayoutResult> load_cached_layout(uint64_t structure_hash,
-                                        uint64_t collapse_hash) {
-  std::filesystem::path path =
+                                        uint64_t collapse_hash, uint32_t style) {
+  const std::filesystem::path path =
       std::filesystem::path(layout_cache_dir()) /
-      (std::to_string(structure_hash) + "_" + std::to_string(collapse_hash) +
-       ".nvl");
+      cache_file_name(structure_hash, collapse_hash, style);
 
   std::ifstream f(path, std::ios::binary);
   if (!f) return err("layout cache miss: " + path.string());
@@ -115,7 +123,8 @@ Result<LayoutResult> load_cached_layout(uint64_t structure_hash,
     return err("layout cache: truncated header", 0);
   if (h.magic != kMagic) return err("layout cache: bad magic", 0);
   if (h.version != kVersion) return err("layout cache: version mismatch", 4);
-  if (h.structure_hash != structure_hash || h.collapse_hash != collapse_hash)
+  if (h.structure_hash != structure_hash || h.collapse_hash != collapse_hash ||
+      h.style != style)
     return err("layout cache: hash mismatch", 8);
 
   // SECURITY: a corrupt count field must not drive a multi-GB value-initialized
@@ -138,6 +147,7 @@ Result<LayoutResult> load_cached_layout(uint64_t structure_hash,
   LayoutResult out;
   out.structure_hash = h.structure_hash;
   out.collapse_hash = h.collapse_hash;
+  out.style = style;
   out.bounds_min = Vec2{h.bounds_min_x, h.bounds_min_y};
   out.bounds_max = Vec2{h.bounds_max_x, h.bounds_max_y};
 
@@ -169,8 +179,7 @@ Result<LayoutResult> load_cached_layout(uint64_t structure_hash,
 Result<bool> store_cached_layout(const LayoutResult& layout) {
   std::filesystem::path dir(layout_cache_dir());
   std::filesystem::path path =
-      dir / (std::to_string(layout.structure_hash) + "_" +
-             std::to_string(layout.collapse_hash) + ".nvl");
+      dir / cache_file_name(layout.structure_hash, layout.collapse_hash, layout.style);
 
   // Write to a temp file then atomically rename, so a crash mid-write never
   // leaves a half-written cache entry that would later fail validation.
@@ -186,6 +195,7 @@ Result<bool> store_cached_layout(const LayoutResult& layout) {
     h.version = kVersion;
     h.structure_hash = layout.structure_hash;
     h.collapse_hash = layout.collapse_hash;
+    h.style = layout.style;
     h.node_count = layout.boxes.size();
     h.edge_count = layout.edges.size();
     h.bounds_min_x = layout.bounds_min.x;

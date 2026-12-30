@@ -58,6 +58,12 @@ std::vector<Command> build_commands(App& app) {
       [&app, &v] { v.show_minimap = !v.show_minimap; app.save_prefs(); });
   add(std::string("View: Hide constant edges ") + (v.hide_const_edges ? "OFF" : "ON"),
       [&v] { v.hide_const_edges = !v.hide_const_edges; });
+  add(std::string("View: Node attributes ") + (v.node_attributes ? "OFF" : "ON"),
+      [&app] { app.toggle_node_content(&ViewState::node_attributes); });
+  add(std::string("View: Node weights ") + (v.node_weights ? "OFF" : "ON"),
+      [&app] { app.toggle_node_content(&ViewState::node_weights); });
+  add(std::string("View: Node names ") + (v.node_names ? "OFF" : "ON"),
+      [&app] { app.toggle_node_content(&ViewState::node_names); });
   add(std::string("View: Cost heatmap ") + (v.cost_heatmap ? "OFF" : "ON"),
       [&app, &v] { v.cost_heatmap = !v.cost_heatmap; app.save_prefs(); });
   add(std::string("View: Model diff panel ") + (v.diff_panel_open ? "OFF" : "ON"),

@@ -270,6 +270,7 @@ netvis --screenshot heat.png --view heatmap.netvis-view --fit model.onnx
 | `--fit` | Fit the graph to the canvas even if the view file stores a camera. |
 | `--home` | Show the view a freshly opened model has: 100% zoom at the model inputs. |
 | `--canvas-only` | Capture only the graph canvas: no menus, tabs, panels or status bar. |
+| `--show <list>` | What node boxes show: `none`, or any of `weights,attributes,names` (default `weights`). |
 | `--theme dark\|light` | Colour theme (default `dark`). |
 | `--timeout <s>` | Give up after this many seconds of loading (default 120, max 3600). |
 | `--no-layout-cache` | Recompute the layout instead of using the layout cache. |

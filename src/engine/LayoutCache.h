@@ -20,10 +20,10 @@ namespace netvis {
 /// first use.
 std::string layout_cache_dir();
 
-/// Load the layout cached for (structure_hash, collapse_hash). An error when the
+/// Load the layout cached for (structure_hash, collapse_hash, style). An error when the
 /// entry is absent or the file is stale/corrupt, and the caller then recomputes.
 Result<LayoutResult> load_cached_layout(uint64_t structure_hash,
-                                        uint64_t collapse_hash);
+                                        uint64_t collapse_hash, uint32_t style = 0);
 
 /// Persist a layout; its hashes form the cache key. Best-effort: a write failure is
 /// non-fatal and the app keeps working with the in-memory layout.
