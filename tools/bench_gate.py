@@ -19,22 +19,30 @@ slower" apart from "the gate itself could not run"):
     1 - a real regression was found: a matched stage exceeded the threshold, or
         a stage present in the baseline is MISSING from the current run.
     2 - the run could not be judged at all: missing/unreadable file, invalid
-        JSON, missing required keys, a schema tag mismatch, a hardware
-        mismatch, or a build-type mismatch. Silence or a pass in these cases
-        would be worse than a loud failure, because the whole point of the
-        gate is that a pass MEANS something (see docs/v1.0-plan.md's gate
-        policy, quoted in the DIGEST for #97).
+        JSON, missing required keys, a hardware mismatch, or a build-type
+        mismatch. Silence or a pass in these cases would be worse than a loud
+        failure, because the whole point of the gate is that a pass MEANS
+        something (see docs/v1.0-plan.md's gate policy, quoted in the DIGEST
+        for #97).
+    3 - the committed baseline predates a schema bump (a STALE baseline). Split
+        out of 2 because the two need opposite handling in CI: a hardware
+        mismatch is runner noise and must not turn the build red, while a stale
+        baseline is a repo state a maintainer must fix, and treating it as
+        noise silently disables the gate until someone notices (#154 did
+        exactly that for two months).
 
 HOW CI CONSUMES THESE (#154). The workflow's "Compare against baseline" step
-maps exit 2 to a ::warning:: annotation and lets the job pass, while exit 1
-(and any other non-zero status) still fails it. That is the point of the two
-codes: `ubuntu-latest` hands out 2- and 4-core runners interchangeably, so a
+maps exit 2 to a ::warning:: annotation and lets the job pass, and fails on
+exit 3 and exit 1. That is the point of keeping the codes apart:
+`ubuntu-latest` hands out 2- and 4-core runners interchangeably, so a
 core-count mismatch against a CI-generated baseline is routine and says
 nothing about the branch under review -- failing on it made the gate red on
 every PR without measuring anything (#148), which trains people to ignore it.
-Exit 2 is therefore reported, never enforced; exit 1 is enforced. Anything
-that changes the meaning of these codes must be changed in
-.github/workflows/ci.yml at the same time.
+A stale baseline is the opposite case: it is a repository state a maintainer
+can fix in one commit, and warning about it is how the gate stayed off for two
+months after #154. Exit 2 is therefore reported, never enforced; exits 1 and 3
+are enforced. Anything that changes the meaning of these codes must be changed
+in .github/workflows/ci.yml at the same time.
 
 INTEGRATION NOTE on the JSON shape this script expects: engine/Bench.h (the
 frozen contract) documents build_bench_json() as emitting "kBenchSchema, the
@@ -84,6 +92,7 @@ REQUIRED_STAGE_KEYS = ("name", "ms")
 EXIT_OK = 0
 EXIT_REGRESSION = 1
 EXIT_ERROR = 2
+EXIT_STALE = 3
 
 
 class GateError(Exception):
@@ -92,6 +101,17 @@ class GateError(Exception):
     Always maps to exit code 2 — kept a distinct exception from "a real
     regression was found" so main() can tell the two failure modes apart at
     the point it chooses sys.exit()'s argument.
+    """
+
+
+class StaleSchemaError(GateError):
+    """The committed baseline was written by an older schema (a STALE baseline).
+
+    A subclass so every existing `except GateError` still catches it, and a
+    distinct type so main() can map it to exit 3. The distinction is not
+    cosmetic: CI warns on 2 (a different runner is not the code's fault) and
+    fails on 3 (a stale baseline is the repository's fault, and warning about
+    it is how the gate stayed off for two months).
     """
 
 
@@ -181,7 +201,7 @@ def check_comparable(baseline, current):
     that means nothing. Loud refusal beats a plausible lie.
     """
     if baseline["schema"] != current["schema"]:
-        raise GateError(
+        raise StaleSchemaError(
             "schema mismatch: baseline={!r} current={!r} -- these are DIFFERENT "
             "wire formats (a kBenchSchema bump changed a field's meaning). "
             "Comparing them would silently read the wrong fields. If this bump "
@@ -501,7 +521,9 @@ def main():
                   file=sys.stderr)
             print(f"bench_gate: current  host: {describe_host(current)}",
                   file=sys.stderr)
-        return EXIT_ERROR
+        # Exit 3 for a stale baseline (a repo state to fix), exit 2 for a
+        # machine-class mismatch (runner noise CI must not fail on).
+        return EXIT_STALE if isinstance(e, StaleSchemaError) else EXIT_ERROR
 
     rows, any_failure = compare(baseline, current, args.threshold)
 

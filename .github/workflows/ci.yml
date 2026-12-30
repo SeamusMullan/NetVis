@@ -254,24 +254,29 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::warning::bench/baseline.json is not committed yet -- perf gate is running in report-only mode (see bench/README.md). It will start enforcing once a maintainer commits a real baseline."
           fi
-      # tools/bench_gate.py answers with THREE outcomes, and this step is what
-      # makes the third one mean anything (#154):
+      # tools/bench_gate.py answers with FOUR outcomes, and this step is what
+      # makes the last two mean anything (#154):
       #
       #   0 -> the code is within threshold. Pass.
       #   1 -> a real regression, or a stage that vanished. FAIL — this is the
       #        gate. It is the only reason the job exists.
       #   2 -> "cannot judge": the two runs are not the same measurement
-      #        (different schema, build type, or machine class), so no verdict
-      #        about the code exists. Warn, and pass.
+      #        (different build type or machine class), so no verdict about the
+      #        code exists. Warn, and pass.
+      #   3 -> "stale baseline": the committed baseline was written by an older
+      #        schema than this build emits. FAIL. A schema bump is a repo
+      #        change under the maintainer's control, and warning about it is
+      #        how the gate stayed off for two months after #154. Re-baseline
+      #        from a CI artifact per bench/README.md.
       #
       # Running the script bare made 2 fail exactly like 1. Runner allocation
       # on ubuntu-latest is not stable — #148 landed on a 2-core machine
       # against a 4-core baseline (#121) — so the gate went red on every pull
       # request while measuring nothing, which is how a gate gets ignored.
       #
-      # The `case` matches the literal 2 and nothing else: every other non-zero
-      # status, including a regression (1), an argument error, or a python
-      # crash (2 is a chosen exit code, 137 is not), falls to `*` and re-exits
+      # The `case` matches the literal 2 and 3 and nothing else: every other
+      # non-zero status, including a regression (1), an argument error, or a
+      # python crash (137 is not a chosen exit code), falls to `*` and re-exits
       # with it. A `continue-on-error: true` or a trailing `|| true` here would
       # be far shorter and would silently swallow exit 1 as well, leaving a job
       # that reports a green perf gate for a genuine regression.
@@ -293,6 +298,10 @@ jobs:
               ;;
             2)
               echo "::warning::perf gate could not judge this run (bench_gate exit 2): the baseline and this run are not the same measurement -- see the log above for both machines, and bench/README.md for re-baselining. No regression was detected and none was ruled out."
+              ;;
+            3)
+              echo "::error::perf gate FAILED (bench_gate exit 3): bench/baseline.json is STALE -- it was written by an older schema than this build emits, so nothing is being gated. Re-baseline from a CI artifact (bench/README.md) and commit the result."
+              exit 3
               ;;
             *)
               echo "::error::perf gate FAILED (bench_gate exit $status): see the REGRESSION/MISSING rows above."
