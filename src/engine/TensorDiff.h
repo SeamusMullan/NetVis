@@ -35,88 +35,80 @@
 
 namespace netvis {
 
-// Where a tensor lives in a Model. Tensors sit in one of two places: the
-// graph-less flat_tensors list (GGUF/SafeTensors/state-dict) or a graph's
-// initializers. One locator addresses both.
+/// Where a tensor lives: Model::flat_tensors (graph == -1, the graph-less
+/// GGUF/SafeTensors/state-dict list) or a graph's initializers.
 struct TensorLocator {
   int32_t graph = -1;  // -1 => Model::flat_tensors; else index into Model::graphs
   int32_t index = -1;  // index into that container
+  /// True when `index` addresses a real tensor.
   bool valid() const { return index >= 0; }
+  /// True when graph and index both match.
   bool operator==(const TensorLocator& o) const {
     return graph == o.graph && index == o.index;
   }
 };
 
-// Resolve a locator against a model. Returns nullptr if the locator is invalid
-// or out of range (hostile/stale input must never index OOB).
+/// Resolve a locator; nullptr when it is invalid or out of range, so hostile or
+/// stale input never indexes out of bounds.
 const ir::TensorRef* resolve_tensor(const ir::Model& m, TensorLocator loc);
 
-// Every tensor in the model, in a STABLE order: flat_tensors first (graph = -1,
-// ascending index), then graph 0..N-1 initializers. Deterministic. Zero payload.
+/// Every tensor in a STABLE order: flat_tensors first (graph = -1, ascending
+/// index), then graph 0..N-1 initializers. Deterministic; zero payload reads.
 std::vector<TensorLocator> enumerate_tensors(const ir::Model& m);
 
-// First tensor whose interned name equals `name` by content, in the
-// enumerate_tensors order. Returns an invalid locator if there is no such
-// tensor. An empty `name` never matches (unnamed tensors are not addressable
-// this way — otherwise every unnamed tensor in model B would "match" one in A).
+/// First tensor whose name equals `name` by content, in enumerate_tensors order;
+/// invalid when absent. An empty name never matches, so unnamed tensors stay
+/// unaddressable (otherwise every unnamed tensor in B would "match" one in A).
 TensorLocator find_tensor_by_name(const ir::Model& m, std::string_view name);
 
-// A tensor present in BOTH models under the same name.
+/// A tensor present in BOTH models under the same name.
 struct TensorMatch {
-  TensorLocator a, b;
+  TensorLocator a, b;  ///< Locators in model A and model B.
   bool shape_equal = false;   // identical rank + dims
   bool dtype_equal = false;   // identical ir::DType
-  // Element counts, for a params-level delta that needs no payload at all. 0
-  // when a dim is dynamic/unset (elem_count()'s own convention).
+  /// Element counts for a params-level delta that needs no payload; 0 when a dim is
+  /// dynamic/unset (elem_count()'s own convention).
   int64_t a_elems = 0, b_elems = 0;
-  uint64_t a_bytes = 0, b_bytes = 0;
+  uint64_t a_bytes = 0, b_bytes = 0;  ///< Byte sizes, same convention as elems.
 };
 
-// Match every named tensor of `a` against `b` by name content. Deterministic,
-// ordered by `a`'s enumerate_tensors order. Tensors present in only one model are
-// omitted — the node-level ModelDiff already reports added/removed structure, and
-// an unmatched weight has nothing to delta against. Unnamed tensors are skipped.
-// Zero payload reads.
+/// Match named tensors by name CONTENT, ordered by `a`'s enumerate order. Tensors
+/// in only one model are omitted (ModelDiff already reports added/removed
+/// structure) and unnamed tensors are skipped. Zero payload reads.
 std::vector<TensorMatch> match_tensors(const ir::Model& a, const ir::Model& b);
 
-// The decoded result for one matched pair. Both sides are attempted; either may
-// fail independently (a quantized GGUF tensor yields quantized_unsupported, a
-// truncated file yields an error) and the panel reports what it got.
+/// Both sides are attempted; either may fail independently (a quantized GGUF tensor
+/// yields quantized_unsupported, a truncated file an error) and the panel shows the
+/// half it got.
 struct TensorStatDelta {
-  bool a_ok = false, b_ok = false;
-  TensorStats a, b;
+  bool a_ok = false, b_ok = false;  ///< Whether each side decoded.
+  TensorStats a, b;                 ///< Decoded stats for each side.
   std::string a_error, b_error;  // non-empty iff the matching *_ok is false
 
+  /// True when both sides decoded.
   bool both_ok() const { return a_ok && b_ok; }
-  // Deltas are B - A, matching the sign convention the #31 cost delta already
-  // uses in DiffPanel ("B - A"). Only meaningful when both_ok().
+  /// Deltas are B - A, the sign convention the #31 cost delta already uses; only
+  /// meaningful when both_ok().
   double d_min() const { return b.min - a.min; }
   double d_max() const { return b.max - a.max; }
   double d_mean() const { return b.mean - a.mean; }
   double d_std() const { return b.std - a.std; }
-  // Counts are unsigned; return a signed delta so a shrink reads as negative
-  // rather than wrapping to ~1.8e19 (the bug class the #31 signed_row helper
-  // exists to avoid).
+  /// Counts are unsigned, so the delta is signed: a shrink reads negative rather
+  /// than wrapping to ~1.8e19.
   int64_t d_zero_count() const {
     return static_cast<int64_t>(b.zero_count) - static_cast<int64_t>(a.zero_count);
   }
+  /// Signed change in the NaN/Inf count, B minus A.
   int64_t d_nan_inf_count() const {
     return static_cast<int64_t>(b.nan_inf_count) -
            static_cast<int64_t>(a.nan_inf_count);
   }
 };
 
-// Decode ONE matched pair and return both sides' stats.
-//
-// PAYLOAD-READING — must be called from a worker, never the main thread. Each
-// side is resolved through the normal compute_tensor_stats path (so external
-// data, blob_indirect and quantized-unsupported all behave identically to the
-// inspector). `fa`/`dir_a`/`ma` describe model A, `fb`/`dir_b`/`mb` model B; the
-// two models have independent mappings and arenas and must not be crossed.
-//
-// Returns an error Result only if BOTH sides fail to even be attempted; a
-// single-side failure is reported in the struct so the panel can show the half it
-// has. Calls mark_payload_read() once per side.
+/// Decode ONE matched pair into both sides' stats. PAYLOAD-READING — call from a
+/// worker, never the main thread; mark_payload_read() runs once per side. An Error
+/// only when neither side could even be attempted; a single-side failure lives in
+/// the struct. Each side resolves through the normal compute_tensor_stats path.
 Result<TensorStatDelta> compute_tensor_stat_delta(
     const ir::TensorRef& ta, const MappedFile& fa, const std::string& dir_a,
     const ir::Model* ma, const ir::TensorRef& tb, const MappedFile& fb,

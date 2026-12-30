@@ -18,8 +18,10 @@
 
 namespace netvis {
 
-// Propagate shapes/dtypes over graphs[graph_index] in place. Returns the number
-// of values whose shape became known. Only meaningful for ONNX models.
+/// Propagate shapes/dtypes over graphs[graph_index] in place.
+///
+/// Returns the number of values whose shape became known. Only meaningful for
+/// ONNX models.
 uint32_t infer_shapes(ir::Model& model, uint32_t graph_index,
                       ProgressSink* progress = nullptr);
 

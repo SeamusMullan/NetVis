@@ -32,45 +32,37 @@
 
 namespace netvis::plugin::wasm {
 
-// Clamp a guest-supplied raw category int to a valid OpCategory (§A.3 THE CLAMP).
-// <0 or >Other -> Other, so no invalid enum ever reaches `1u<<cat` / kPalette[].
+/// Clamp a guest-supplied category int: <0 or >Other becomes Other, so no invalid
+/// enum ever reaches `1u<<cat` or kPalette[].
 OpCategory clamp_category(int32_t raw);
 
-// Per-handler load/abstain diagnostics for the Plugins panel (#11 / §A.2).
 struct WasmOpDiag {
-  bool   loaded = false;         // module loaded (and linked)
+  bool   loaded = false;         // module loaded and linked
   bool   abi_mismatch = false;   // declares a different ABI version, or none
   bool   unresolved_import = false;  // imports a host function this host lacks
-  bool   missing_category = false;  // required export absent
+  bool   missing_category = false;   // required export absent
   std::string message;           // human-readable load/abi diagnostic
 };
 
-// A WASM op handler backed by an immutable .wasm image. Holds the image bytes and
-// constructs a fresh WasmModule per invocation under WasmEngine::lock() (no live
-// module shared across threads). category() is required; color/flops/infer_shape
-// default to honest-unknown on abstain/trap/fuel/load-error.
-//
-// ABI NEGOTIATION. Building a handler loads the module once and asks it which ABI
-// it was built for (WasmAbiProbe), so api_version() reports what the MODULE
-// declared rather than echoing the host's constant. That makes the Registry's
-// version check on register_op_handler a real gate for a WASM handler: a module
-// that declares another version, declares none, or imports host functions this host
-// does not provide is dropped at registration instead of replacing a built-in
-// result with honest-unknown. Every invocation re-checks the same things, so a
-// handler that somehow reached the table by another route still cannot answer.
+/// Handler backed by an immutable .wasm image: each invocation builds a fresh
+/// module under the engine lock, so no module is shared across threads. category()
+/// is required; the rest answer honest-unknown on abstain, trap or load error.
+/// api_version() reports what the MODULE declared, so Registry's version check is a
+/// real gate: a mismatched or unimportable module is dropped at registration.
 class WasmOpHandler final : public OpHandler {
  public:
+  /// Probes the image for its ABI.
   WasmOpHandler(std::string plugin_name, std::shared_ptr<const std::vector<uint8_t>> image);
-  // For a caller that already holds the probe (the loader, which builds one handler
-  // per declared op from one image), so the module is probed once, not once per op.
+  /// Reuses an existing probe, so the loader probes once per image, not per op.
   WasmOpHandler(std::string plugin_name, std::shared_ptr<const std::vector<uint8_t>> image,
                 const WasmAbiProbe& probe);
 
+  /// Runs the module's category export; the clamped value, Other on abstain/trap.
   OpCategory  category(const OpContext& ctx) const override;
   ColorResult color(const OpContext& ctx) const override;
   FlopResult  flops(const OpContext& ctx) const override;
   ShapeResult infer_shape(const OpContext& ctx) const override;
-  uint32_t    api_version() const override { return abi_version_; }
+  uint32_t    api_version() const override { return abi_version_; }  // 0 if unknown
 
   const WasmOpDiag& diag() const { return diag_; }
 
@@ -79,27 +71,24 @@ class WasmOpHandler final : public OpHandler {
 
   std::string plugin_name_;
   std::shared_ptr<const std::vector<uint8_t>> image_;
-  uint32_t abi_version_ = 0;    // what the module declared; see api_version()
-  mutable WasmOpDiag diag_;
+  uint32_t abi_version_ = 0;    // what the module declared
+  mutable WasmOpDiag diag_;     // mutable: an abstaining call records into it
 };
 
-// Load `image` once and report whether this host can honour it as an op handler
-// (loads, every import is bound, declares kOpHandlerAbiVersion). Takes the engine
-// lock. With WASM disabled, returns a probe that is not compatible.
+/// Load `image` once and report whether this host can honour it as an op handler:
+/// it loads, every import binds and it declares kOpHandlerAbiVersion. Takes the
+/// engine lock; with WASM disabled the probe is not compatible. Never throws.
 WasmAbiProbe probe_op_module(const std::vector<uint8_t>& image);
 
-// A discovered op-plugin op entry (from the sidecar plugin.json "ops" list).
 struct WasmOpDecl {
-  std::string op_key;     // normalized op key this handler answers for
+  std::string op_key;     // normalized key this handler answers for
   std::string domain;     // "" or e.g. "com.example"
   bool override_builtin = false;
 };
 
-// Load a WASM op-plugin sidecar (plugin.json + its .wasm) and, for each declared
-// op, register a WasmOpHandler into the Registry (Origin::Wasm). Returns a
-// diagnostic string per the panel. Registration is the caller's gate concern
-// (Increment C): this is only invoked for ENABLED plugins. Defined in the .cpp;
-// LEAD calls it from App.cpp behind the enable gate.
+/// Load a sidecar (plugin.json + its .wasm) and register one WasmOpHandler per
+/// declared op at Origin::Wasm. Only for ENABLED plugins: the enable gate is the
+/// caller's. Empty string on success, else a human-readable diagnostic.
 std::string load_wasm_op_plugin(const std::string& plugin_json_path);
 
 }  // namespace netvis::plugin::wasm

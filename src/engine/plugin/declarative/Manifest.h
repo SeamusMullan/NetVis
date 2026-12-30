@@ -18,63 +18,54 @@
 
 namespace netvis::plugin {
 
-// Result of loading a manifest file (for the Plugins panel #11 + diagnostics).
 struct LoadedOp {
   std::string op_name;        // normalized key
-  std::string category;       // resolved category name (or "" if defaulted)
+  std::string category;       // resolved category name, "" when defaulted
   bool overrides_builtin = false;
-  bool ok = false;            // false => this op was rejected (see error)
-  std::string error;
+  bool ok = false;            // false => rejected, see error
+  std::string error;          // rejection reason, when ok is false
 };
+
 struct LoadedManifest {
   std::string path;
-  std::string name;           // manifest "name"
+  std::string name;
   std::string author;
   uint32_t api_version = 0;
-  bool ok = false;            // false => whole file rejected (api mismatch/parse)
+  bool ok = false;            // false => whole file rejected (parse/api mismatch)
   std::string error;
-  std::vector<LoadedOp> ops;
-  // v0.7.0 (#11, Increment C): discovery/trust metadata for the Plugins panel.
+  std::vector<LoadedOp> ops;  // one per declared op, in file order
   std::string id;             // discovery subdir name — the STABLE enable-key
-  PluginKind kind = PluginKind::Declarative;   // Declarative | Wasm (trust tier)
-  bool enabled = true;        // effective enable state (gate result this session)
+  PluginKind kind = PluginKind::Declarative;  // declarative | wasm trust tier
+  bool enabled = true;        // effective gate result for this session
   bool registered = false;    // did it actually reach the Registry?
 };
 
-// Gate consulted ONCE per discovered plugin (#11 §0.4): given the stable id + kind,
-// return whether it should be REGISTERED. A disabled plugin is still discovered (its
-// diagnostics populate the panel) but never reaches the Registry — so a disabled
-// WASM parser's can_parse (which executes code) never runs. Passed by const& (no
-// per-node std::function copy).
+/// Consulted once per discovered plugin, before registration. A plugin that fails it
+/// is still discovered, for the panel's diagnostics, but never reaches the Registry —
+/// so a disabled WASM parser's can_parse, which executes code, never runs.
 using PluginGate = std::function<bool(std::string_view id, PluginKind kind)>;
 
-// Parse + compile + REGISTER every op in a manifest file into the global Registry.
-// Returns a diagnostic record (never throws). If `register_into` is false, only
-// parses/compiles for validation (dry run) and registers nothing.
+/// Parse, compile and register every op in a manifest into the global Registry;
+/// never throws. With `register_into` false it is a validation-only dry run.
 LoadedManifest load_manifest_file(const std::string& path, bool register_into);
 
-// The directory declarative plugins are discovered from: a CONFIG-tree sibling of
-// layout_cache_dir() (NOT the wipeable cache tree). Created best-effort.
+/// Plugin discovery directory: a CONFIG-tree sibling of layout_cache_dir(), not the
+/// wipeable cache tree. Created best-effort.
 std::string plugin_dir();
 
-// Discover + load every `<plugin_dir>/*/plugin.json`, deterministic path order.
-// Returns one LoadedManifest per file, and caches them for the panel. The gate
-// decides per-plugin registration (§0.4): a plugin failing the gate is discovered
-// (diagnostics filled) but NOT registered — structurally absent from the Registry.
-// A .wasm sidecar (op or parser plugin) is discovered here too; it is registered
-// only when the gate allows AND the WASM engine is enabled.
-//
-// Overloads: the no-arg form registers everything (legacy/back-compat); the gated
-// form applies the trust gate; the (gate, root) form also overrides the discovery
-// root (testable without touching the user config dir).
+/// Discover and load every `<plugin_dir>/*/plugin.json` in deterministic path order,
+/// caching the results for the panel. A failing plugin is discovered but left
+/// structurally absent from the Registry; a .wasm sidecar registers only when the
+/// gate allows AND the WASM engine is enabled. This form registers everything.
 std::vector<LoadedManifest> discover_and_load_plugins();
+/// Registers only what `gate` allows.
 std::vector<LoadedManifest> discover_and_load_plugins(const PluginGate& gate);
+/// As above, from an explicit root so tests need not touch the user config dir.
 std::vector<LoadedManifest> discover_and_load_plugins(const PluginGate& gate,
                                                       const std::string& root);
 
-// The manifests loaded by the most recent discover_and_load_plugins() call — the
-// Plugins panel (#11) reads this to list plugins, their ops, overrides, and any
-// rejection reason. Empty until discovery runs.
+/// The most recent discovery pass's results, which the Plugins panel lists; empty
+/// until discovery runs.
 const std::vector<LoadedManifest>& loaded_manifests();
 
 }  // namespace netvis::plugin

@@ -17,8 +17,14 @@
 
 namespace netvis {
 
+/// Bounds-checked read cursor over an immutable byte range.
+///
+/// Every read is range-checked: an over-run returns an Error carrying the byte
+/// offset instead of reading out of bounds. The cursor mutates its position, so
+/// one reader belongs to one thread.
 class ByteReader {
  public:
+  /// Binds to a range that must outlive the reader.
   ByteReader(const uint8_t* data, uint64_t size) : data_(data), size_(size) {}
 
   uint64_t pos() const { return pos_; }
@@ -27,12 +33,13 @@ class ByteReader {
   bool at_end() const { return pos_ >= size_; }
   const uint8_t* data() const { return data_; }
 
-  // Absolute-position seek; clamps into [0,size].
+  /// Absolute seek; an error carrying `p` when p exceeds size().
   Result<bool> seek(uint64_t p) {
     if (p > size_) return err("seek out of range", p);
     pos_ = p;
     return true;
   }
+  /// Advance, clamping at size() rather than failing.
   void skip(uint64_t n) { pos_ = (n > remaining()) ? size_ : pos_ + n; }
 
   bool has(uint64_t n) const { return n <= remaining(); }
@@ -93,8 +100,7 @@ class ByteReader {
     return d;
   }
 
-  // Read `n` raw bytes into a std::string (used for names/headers, never for
-  // tensor payloads).
+  /// Copies `n` bytes; for names and headers, never tensor payloads.
   Result<std::string> bytes(uint64_t n) {
     if (remaining() < n) return err("eof reading bytes", pos_);
     std::string s(reinterpret_cast<const char*>(data_ + pos_), n);
@@ -102,8 +108,7 @@ class ByteReader {
     return s;
   }
 
-  // Return a raw pointer to `n` bytes at the current position and advance,
-  // without copying. Used to snapshot a sub-range for a nested parse.
+  /// `n` bytes at the cursor without copying, for a nested parse; advances.
   Result<const uint8_t*> raw(uint64_t n) {
     if (remaining() < n) return err("eof reading raw", pos_);
     const uint8_t* p = data_ + pos_;
@@ -111,9 +116,9 @@ class ByteReader {
     return p;
   }
 
-  // --- Payload-read accounting (tests) ---------------------------------------
-  // Structural parsing must never call this. The weight inspector does, exactly
-  // once per tensor it decodes. Tests assert count()==0 after a parse.
+  /// --- Payload-read accounting (tests) ---------------------------------------
+  /// Thread-local, so tests assert count()==0 after a parse. Structural parsing
+  /// must never call this; the weight inspector does, once per tensor it decodes.
   static uint64_t& payload_read_counter() {
     static thread_local uint64_t counter = 0;
     return counter;
@@ -125,6 +130,7 @@ class ByteReader {
   uint64_t size_;
   uint64_t pos_ = 0;
 
+  // Byte-swap on big-endian hosts; identity elsewhere.
   static uint16_t le16(uint16_t v) {
 #if defined(__BIG_ENDIAN__) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
     return __builtin_bswap16(v);

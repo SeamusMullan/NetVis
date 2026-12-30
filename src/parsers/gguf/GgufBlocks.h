@@ -34,9 +34,9 @@
 
 namespace netvis::gguf {
 
-// Raw ggml tensor type ids, exactly as written in the GGUF tensor-info table.
-// Values are the wire ids and MUST NOT be renumbered. Not exhaustive of every
-// ggml build — unknown ids are handled by value, not by enumerator.
+/// Raw ggml tensor type ids, exactly as written in the GGUF tensor-info table.
+/// These are wire ids and MUST NOT be renumbered. Not exhaustive of every ggml
+/// build; unknown ids are handled by value, not by enumerator.
 enum class GgmlType : uint32_t {
   F32 = 0,
   F16 = 1,
@@ -71,62 +71,57 @@ enum class GgmlType : uint32_t {
   NVFP4 = 40,  // NVIDIA: four UE4M3 scales, one per 16 of 64 E2M1 nibbles
 };
 
-// The exact human name for a ggml type id ("Q4_K", "IQ2_XXS", "F16", ...).
-// Returns an empty view for an id this build does not know. Used for the honest
-// dtype label in the inspector as well as by the preview.
+/// The exact human name for a ggml type id ("Q4_K", "IQ2_XXS", "F16", ...), or an
+/// empty view for an id this build does not know. Used for the inspector's dtype
+/// label as well as by the preview.
 std::string_view ggml_type_name(uint32_t type_id);
 
-// True for the block-quantized types (everything that is not a plain scalar
-// element type). A false answer means the tensor is ordinary strided data and
-// the normal decode path handles it.
+/// True for block-quantized types (everything that is not a plain scalar element
+/// type); false means ordinary strided data the normal decode path handles.
 bool ggml_is_quantized(uint32_t type_id);
 
-// Block geometry for a ggml type.
-//
-// elems_per_block / block_bytes are 0 when the type is unknown to this build or
-// is not block-based. dequant_supported is true only for the legacy + FP4
-// layouts this file can actually decode; for every other quantized type the
-// geometry may still be reported (so the caller can say "block 3 of 1024")
-// while decoding is refused.
+/// Block geometry for a ggml type.
+///
+/// elems_per_block and block_bytes are 0 when the type is unknown or not
+/// block-based. dequant_supported is true only for the legacy and FP4 layouts this
+/// file can decode; other quantized types still report geometry, so a caller can
+/// say "block 3 of 1024" while decoding is refused.
 struct GgmlBlockLayout {
   uint32_t elems_per_block = 0;
   uint32_t block_bytes = 0;
   bool quantized = false;
-  bool dequant_supported = false;
+  bool dequant_supported = false;  ///< dequant_block() can decode it
 };
 
+/// Block geometry for a type id; all fields zero/false for an unknown id.
 GgmlBlockLayout ggml_block_layout(uint32_t type_id);
 
-// The largest elems_per_block across every type with dequant_supported == true.
-// Callers size their output buffer with this, so no allocation is ever needed.
-// A static_assert in the .cpp pins the table to this bound. NVFP4's 64-element
-// block is the widest.
+/// The largest elems_per_block across every dequant-supported type — NVFP4's
+/// 64-element block. Callers size their output buffer with this, so no allocation
+/// is ever needed; a static_assert in the .cpp pins the table to this bound.
 constexpr uint32_t kMaxDequantBlockElems = 64;
 
-// Why a block could not be decoded. Ordered so the caller can branch, but each
-// value also maps to a fixed human string via dequant_status_message().
+/// Why a block could not be decoded. Each value maps to a fixed human string via
+/// dequant_status_message().
 enum class DequantStatus : uint8_t {
   Ok,
-  UnknownType,       // this build does not know the ggml type id at all
-  NotQuantized,      // plain F32/F16/I8/... — the caller should use normal decode
-  UnsupportedLayout, // known quantized type, but a K-quant / IQ* super-block
-  ShortBuffer,       // fewer bytes available than the block needs (truncated file)
+  UnknownType,        // this build does not know the ggml type id at all
+  NotQuantized,       // plain F32/F16/I8/... — the caller should use normal decode
+  UnsupportedLayout,  // known quantized type, but a K-quant / IQ* super-block
+  ShortBuffer,        // fewer bytes available than the block needs (truncated file)
 };
 
-// A fixed, honest one-line explanation for a non-Ok status. Never empty.
+/// A fixed, never-empty one-line explanation for a non-Ok status.
 std::string_view dequant_status_message(DequantStatus s);
 
-// Dequantize EXACTLY ONE block.
-//
-//   block  — pointer to the first byte of the block. The caller is responsible
-//            for having bounds-checked it against the mapping.
-//   avail  — bytes readable from `block`. Must be >= layout.block_bytes or the
-//            call fails with ShortBuffer; this function never reads past `avail`.
-//   out    — caller-provided buffer of at least kMaxDequantBlockElems floats.
-//   out_count — set to the number of floats written (0 on failure).
-//
-// Pure: no allocation, no I/O, no global state, and it touches at most
-// layout.block_bytes input bytes. Deterministic for a given input.
+/// Dequantize EXACTLY ONE block. `block` must already be bounds-checked against the
+/// mapping by the caller; `avail` is the readable byte count and must reach
+/// layout.block_bytes or the call returns ShortBuffer — nothing past `avail` is
+/// ever read. `out` holds at least kMaxDequantBlockElems floats and `out_count`
+/// receives the number written (0 on failure).
+///
+/// Pure: no allocation, no I/O, no global state, at most block_bytes input bytes
+/// touched, deterministic for a given input.
 DequantStatus dequant_block(uint32_t type_id, const uint8_t* block, size_t avail,
                             float* out, uint32_t* out_count);
 

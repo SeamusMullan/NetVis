@@ -47,11 +47,12 @@
 
 namespace netvis::pytorch {
 
-// A pickle value. Reference-counted so tuples/lists/dicts can share subvalues
-// cheaply and so BINGET/memo can alias without copying large containers.
+/// Reference-counted so tuples/lists/dicts share subvalues cheaply and the memo
+/// can alias without copying large containers.
 struct Value;
 using ValuePtr = std::shared_ptr<Value>;
 
+/// One decoded pickle value; `kind` selects which payload member is live.
 struct Value {
   enum class Kind : uint8_t {
     None,
@@ -69,7 +70,7 @@ struct Value {
     Tensor,      // a reconstructed ir::TensorRef
   };
 
-  Kind kind = Kind::None;
+  Kind kind = Kind::None;  ///< Active payload selector.
 
   bool b = false;
   int64_t i = 0;
@@ -81,46 +82,46 @@ struct Value {
   std::vector<std::pair<ValuePtr, ValuePtr>> pairs;  // Dict (ordered)
   ValuePtr inner;         // Persistent -> the pid value
   ir::TensorRef tensor;   // Kind::Tensor
-  // Kind::Tensor: exact torch dtype name when ir::DType cannot express it
-  // (e.g. "float4_e2m1fn_x2"); the parser interns it as tensor.dtype_label.
+  /// Kind::Tensor: exact torch dtype name when ir::DType cannot express it
+  /// (e.g. "float4_e2m1fn_x2"); the parser interns it as tensor.dtype_label.
   std::string dtype_label;
-  // #137, APPEND-ONLY: byte offset (within the pickle stream) of the opcode that
-  // created this value. UINT64_MAX for values built outside the VM.
+  /// #137, APPEND-ONLY: byte offset of the opcode that created this value.
+  /// UINT64_MAX for values built outside the VM.
   uint64_t src_pos = UINT64_MAX;
 
+  /// A fresh Kind::None value.
   static ValuePtr make_none() { auto v = std::make_shared<Value>(); v->kind = Kind::None; return v; }
 };
 
-// Resolves a storage key ("0", "1", ...) to the absolute payload offset+length
-// in the mmap. Provided by the zip/legacy driver. Returns false if unresolvable
-// (legacy files without a resolvable payload map): the VM then emits a
-// TensorRef with file_offset == UINT64_MAX.
+/// Resolves a storage key ("0", "1", ...) to the absolute payload offset+length in
+/// the mmap. Returning false (legacy files without a resolvable payload map) makes
+/// the VM emit a TensorRef with file_offset == UINT64_MAX.
 struct StorageResolver {
-  // key -> (payload_file_offset, payload_byte_len). byte_len is the full
-  // storage byte length (numel * elem_size) as stored in the archive.
+  /// key -> (payload_file_offset, payload_byte_len), the full stored byte length
+  /// (numel * elem_size) as recorded in the archive.
   std::function<bool(const std::string& key, uint64_t& out_offset,
                      uint64_t& out_len)>
       resolve;
 };
 
-// Optional resource caps for one VM run (#137). The default is unlimited, so
-// existing call sites keep their behavior.
+/// Optional resource caps for one VM run (#137). Unlimited by default, so existing
+/// call sites keep their behaviour.
 struct PickleLimits {
-  // Maximum number of Values the VM may create. Checked after every opcode;
-  // exceeding it is err("pickle value cap exceeded", <offset of that opcode>).
+  /// Values the VM may create; checked after every opcode, exceeding it is an error
+  /// carrying that opcode's offset.
   uint64_t max_values = UINT64_MAX;
 };
 
+/// Stack machine that turns an allowlisted pickle stream into Value trees.
 class PickleVM {
  public:
-  // `data`/`size` bound the pickle stream. `resolver` maps storage keys to
-  // payload locations. The VM does not own the mmap; the caller guarantees it
-  // outlives the run and any TensorRefs produced.
+  /// Bind the VM to one pickle stream. The VM does not own the mmap: the caller
+  /// guarantees it outlives the run and any TensorRefs produced.
   PickleVM(const uint8_t* data, uint64_t size, const StorageResolver& resolver,
            PickleLimits limits = {})
       : data_(data), size_(size), resolver_(resolver), limits_(limits) {}
 
-  // Execute until STOP. Returns the top-of-stack value (the unpickled object).
+  /// Execute until STOP. On failure the error carries a byte offset into the stream.
   Result<ValuePtr> run();
 
  private:
@@ -129,16 +130,16 @@ class PickleVM {
   const StorageResolver& resolver_;
   PickleLimits limits_;
 
-  uint64_t pos_ = 0;
+  uint64_t pos_ = 0;          // read cursor
   uint64_t op_start_ = 0;     // offset of the opcode being executed
   uint64_t value_count_ = 0;  // Values created so far (PickleLimits::max_values)
   std::vector<ValuePtr> stack_;
   std::vector<size_t> marks_;                 // MARK positions into stack_
-  std::map<int64_t, ValuePtr> memo_;
+  std::map<int64_t, ValuePtr> memo_;  // BINGET/MEMOIZE table
   int64_t memo_seq_ = 0;                      // next MEMOIZE index
 
-  // Safety cap: pickle streams are structural (tiny vs. payload), so a huge
-  // opcode count means a malformed/adversarial file — bail instead of looping.
+  // Safety cap: pickle streams are structural (tiny vs. payload), so a huge opcode
+  // count means a malformed/adversarial file — bail instead of looping.
   uint64_t op_count_ = 0;
   static constexpr uint64_t kMaxOps = 200'000'000ULL;
 
@@ -152,8 +153,8 @@ class PickleVM {
   Result<std::string> rd_line();  // until '\n' (for GLOBAL, text ints)
   Result<int64_t> rd_long(uint64_t n);  // little-endian signed, n bytes
 
-  // Every Value the VM creates goes through make(): it stamps src_pos with the
-  // current opcode's offset and counts the value against limits_.max_values.
+  /// Stamps src_pos with the current opcode's offset and counts the value against
+  /// limits_.max_values.
   ValuePtr make(Value::Kind kind);
 
   // --- stack helpers ---
@@ -166,22 +167,23 @@ class PickleVM {
   Result<ValuePtr> do_reduce(const ValuePtr& callable,
                              std::vector<ValuePtr> args);
   Result<ValuePtr> do_newobj(const ValuePtr& cls, const ValuePtr& args);
+  /// True when the state was recorded, false when `obj` cannot hold state.
   Result<bool> do_build(const ValuePtr& obj, const ValuePtr& state);
+  /// Allowlisted -> a Global value; anything else -> an inert Opaque value.
   Result<ValuePtr> resolve_global(const std::string& module,
                                   const std::string& name);
   Result<ValuePtr> do_persid(const ValuePtr& pid);
 };
 
-// Maps a torch storage global name (e.g. "FloatStorage") to an ir::DType and
-// element byte size. Returns false for unknown storage types.
+/// Map a torch storage global name ("FloatStorage") to a dtype and element byte
+/// size; false for unknown storage types.
 bool torch_storage_dtype(const std::string& storage_name, ir::DType& out_dtype,
                          uint32_t& out_elem_size);
 
-// Maps a torch dtype global name (the trailing `torch.<dtype>` argument of
-// _rebuild_tensor_v3, e.g. "float4_e2m1fn_x2") to an ir::DType and element byte
-// size. `out_label` is set to the torch name when the dtype has no ir::DType
-// (out_dtype == Unknown) and to nullptr otherwise. Returns false for unknown
-// names.
+/// Map a torch dtype global name (the trailing `torch.<dtype>` argument of
+/// _rebuild_tensor_v3, e.g. "float4_e2m1fn_x2") to a dtype and element byte size.
+/// `out_label` receives the torch name when ir::DType cannot hold it (out_dtype ==
+/// Unknown), and nullptr otherwise. False for unknown names.
 bool torch_dtype_global(const std::string& name, ir::DType& out_dtype,
                         uint32_t& out_elem_size, const char*& out_label);
 

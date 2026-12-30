@@ -63,24 +63,21 @@ class SearchIndex;
 struct CostReport;
 struct DerivedAnalyses;
 
-// Schema identifier for every query response. Bump when any verb's payload
-// shape changes so consumers can gate on it.
+/// Schema identifier for every query response. Bump it when any verb's payload
+/// shape changes, so consumers can gate on it.
 inline constexpr const char* kQuerySchema = "netvis.query.v1";
 
-// A model opened through the same synchronous pipeline the GUI worker drives:
-// resolve bundle path -> mmap -> parse -> ONNX shape inference on the main
-// graph. `model_dir` is the directory of the mapped file, for resolving ONNX
-// external data when a payload is (explicitly) read.
-//
-// The accessors below memoize the derived analyses (cost report, adjacency,
-// search index) on first use, so a host that keeps a model loaded across
-// queries — the MCP session — pays for each analysis once instead of per
-// call. A single-use CLI invocation builds exactly what its one verb needs,
-// so the laziness costs the stateless path nothing. NOT thread-safe: the
-// query dispatch is single-threaded by design.
+/// A model opened through the same synchronous pipeline the GUI worker drives:
+/// resolve bundle path -> mmap -> parse -> ONNX shape inference on the main graph.
+/// `model_dir` is the directory of the mapped file, for resolving ONNX external
+/// data when a payload is explicitly read.
+///
+/// Derived analyses (cost report, adjacency, search index) are memoized on first
+/// use, so a host that keeps a model loaded across queries pays once per analysis;
+/// a single-use CLI builds exactly what its one verb needs. NOT thread-safe.
 struct HeadlessModel {
   MappedFile file;
-  ir::Model model;
+  ir::Model model;  // parsed, shapes inferred
   std::string display_path;  // what the caller asked to open
   std::string model_dir;     // directory of the mapped file
 
@@ -89,41 +86,43 @@ struct HeadlessModel {
   HeadlessModel& operator=(HeadlessModel&&) noexcept;
   ~HeadlessModel();
 
+  /// Cost report for one graph, computed on first use.
   const CostReport& cost_for(uint32_t graph_index) const;
+  /// Adjacency index for one graph, built on first use.
   const GraphAdjacency& adjacency_for(uint32_t graph_index) const;
+  /// Search index over the main graph, built on first use.
   const SearchIndex& search_index() const;
 
  private:
-  mutable std::unique_ptr<DerivedAnalyses> derived_;  // built on first use
+  mutable std::unique_ptr<DerivedAnalyses> derived_;
 };
 
-// Open `path` headlessly. Shared by the report CLI and every query verb so the
-// two can never disagree about how a model is loaded. Returns an Error Result
-// (message suitable for stderr) on a map/parse failure.
+/// Open a model file through the synchronous headless pipeline, shared by the report
+/// CLI and every query verb so the two can never disagree about how a model loads.
+/// The error message is suitable for stderr.
 Result<HeadlessModel> load_model_headless(const std::string& path);
 
-// How run_query obtains a model for a path. The default provider performs a
-// fresh load_model_headless per call — the right shape for the stateless CLI,
-// where instant open makes re-loading free. A long-lived host (the MCP server)
-// injects a caching provider instead, so a session of queries against the same
-// file parses it once. Providers return shared ownership because a cache and an
-// in-flight query may both hold the model.
+/// How run_query obtains a model for a path. The default provider loads fresh per
+/// call, which is right for the stateless CLI; a long-lived host (the MCP server)
+/// injects a caching provider so a session parses a file once. Shared ownership
+/// because a cache and an in-flight query may both hold the model.
 using ModelProvider =
     std::function<Result<std::shared_ptr<HeadlessModel>>(const std::string& path)>;
 
-// One parsed query invocation. `args` are the raw tokens after `query`.
-// run_query resolves the verb, obtains the model(s) through `provider`, and
-// builds the JSON response. PURE aside from file I/O; never throws; no window.
+/// Run one parsed query invocation: resolve the verb, load the model(s) fresh, build
+/// the JSON response. Pure apart from file I/O; never throws; needs no window.
 Result<std::string> run_query(const std::vector<std::string>& args);
+
+/// As above, with the caller supplying how models are obtained (a caching provider
+/// in an MCP session, say).
 Result<std::string> run_query(const std::vector<std::string>& args, const ModelProvider& provider);
 
-// Process entry for `netvis query ...`: prints run_query's JSON (plus newline)
-// to stdout, or the error to stderr. Returns the process exit code (0 ok,
-// 1 on any error, including an unknown verb or missing argument).
+/// Process entry for `netvis query ...`: prints the JSON plus a newline to stdout,
+/// or the error to stderr. Returns 0 on success, 1 on any error including an unknown
+/// verb or a missing argument.
 int run_query_cli(int argc, char** argv);
 
-// True when argv selects query mode (`argv[1] == "query"`). Kept next to the
-// other headless-mode predicates so main.cpp stays a thin dispatcher.
+/// True when argv[1] is "query".
 bool wants_query(int argc, char** argv);
 
 }  // namespace netvis

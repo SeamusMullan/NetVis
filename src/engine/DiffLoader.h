@@ -48,81 +48,70 @@ namespace netvis {
 
 class ModelSession;  // primary session (read-only here)
 
+/// Lifecycle state of one comparison slot.
 enum class DiffLoadState : uint8_t { Empty, Loading, Ready, Failed };
 
-// #36: how many comparisons may be loaded at once. Three gives the A/B/C(/D)
-// quant ladder the issue asks for while bounding the cost: each comparison holds
-// a full mapping + parsed model, and the panel renders one column per slot.
+/// Cap on simultaneous comparisons: each holds a full mapping and parsed model.
 constexpr size_t kMaxComparisons = 3;
 
-// Owns the comparison models + their diffs. Main-thread-only public API,
-// exactly like ModelSession. One instance owned by App for the whole run.
+/// Owns the comparison models and their diffs. Main-thread-only public API, like
+/// ModelSession; one instance owned by App for the whole run.
 class DiffLoader {
  public:
+  /// Schedules every load and diff on `jobs`, a system of its own so its
+  /// generation counter cannot cross-cancel the primary session's jobs.
   explicit DiffLoader(JobSystem& jobs);
-  ~DiffLoader();
+  ~DiffLoader();  // drops every slot, retiring their tokens
 
-  DiffLoader(const DiffLoader&) = delete;
+  DiffLoader(const DiffLoader&) = delete;             // slots own mappings
   DiffLoader& operator=(const DiffLoader&) = delete;
 
   // --- N-way surface (#36) ---------------------------------------------------
 
-  // Number of comparison slots currently held (loading, ready or failed).
   size_t comparison_count() const { return comps_.size(); }
 
-  // Append `path` as an ADDITIONAL comparison and diff it against the primary's
-  // CURRENT graph. Non-blocking. Snapshots the primary graph index + generation +
-  // session identity at call time, per slot. No-op (returns false) when already
-  // at kMaxComparisons. The new slot becomes active if it is the first one.
+  /// Append `path` as an additional comparison against the primary's CURRENT
+  /// graph; non-blocking, snapshotting graph index, generation and session
+  /// identity per slot. False when already at kMaxComparisons.
   bool add_comparison(const ModelSession& primary, const std::string& path);
 
-  // Replace the comparison in slot `i` (must be < comparison_count()). Bumps that
-  // slot's token so any in-flight load into it is dropped.
+  /// Replace slot `i`; bumps its token so any in-flight load into it is dropped.
   void reload_comparison(size_t i, const ModelSession& primary,
                          const std::string& path);
 
-  // Drop slot `i`. Remaining slots COMPACT (indices above `i` shift down), and
-  // the active index is adjusted to stay in range. Any in-flight load for the
-  // removed slot is invalidated by its token.
+  /// Drop slot `i`; later slots COMPACT down, so indices are not stable across a
+  /// removal, and the active index is kept in range. Out of range is a no-op.
   void remove_comparison(size_t i);
 
-  // Which comparison drives the graph tint and the single-comparison accessors
-  // below. Always < comparison_count(), or 0 when there are none.
+  /// The slot driving the graph tint and the single-comparison accessors below;
+  /// always < comparison_count(), or 0 when there are none.
   size_t active_comparison() const { return active_; }
-  void set_active_comparison(size_t i);
+  void set_active_comparison(size_t i);  // out of range is a no-op
 
-  // Per-slot accessors. All are bounds-checked: an out-of-range index yields the
-  // empty/neutral value (Empty state, nullptr model/diff, empty string), never
-  // UB. This matters because the panel holds a selection index across frames.
+  /// Per-slot accessors, all bounds-checked: an out-of-range index yields the
+  /// empty/neutral value (Empty state, nullptr, empty string), never UB — the
+  /// panel holds a selection index across frames.
   DiffLoadState state_of(size_t i) const;
   const std::string& error_of(size_t i) const;
   const std::string& path_of(size_t i) const;
   const ir::Model* model_of(size_t i) const;
   const ModelDiffResult* diff_of(size_t i) const;
+  /// The primary snapshot this slot was diffed against; all three, not the graph
+  /// index alone, identify it.
   uint32_t primary_graph_of(size_t i) const;
   uint64_t primary_generation_of(size_t i) const;
   const ModelSession* primary_session_of(size_t i) const;
   bool active_of(size_t i) const;
 
-  // The comparison model's MAPPING and directory (#34/#50). Needed because the
-  // weight-stat delta reads payload out of model B exactly the way the inspector
-  // reads it out of model A, and only DiffLoader owns B's mmap. The returned
-  // reference is valid until this slot is reloaded or removed; a worker that
-  // outlives that must be guarded by the same token discipline the loader uses
-  // internally. Out-of-range yields a default-constructed (invalid) MappedFile.
+  /// The slot's mapping: only DiffLoader owns model B's mmap. Valid until the
+  /// slot is reloaded or removed, so a worker outliving that needs its own
+  /// mapping; out of range yields a default-constructed (invalid) MappedFile.
   const MappedFile& file_of(size_t i) const;
   const std::string& model_dir_of(size_t i) const;
 
-  // An OWNING handle on slot `i`'s model, for a worker that must outlive a
-  // possible remove_comparison(). model_of() returns a bare pointer that dies
-  // with the slot; a background decode of model B's payload (#50) cannot rely on
-  // that, because the user can drop a comparison while its decode is in flight.
-  // Taking a copy of this shared_ptr keeps the model alive for the job's life.
-  //
-  // NOTE the MAPPING is NOT covered by this — MappedFile is move-only and dies
-  // with the slot. A worker that needs bytes must open its own mapping of
-  // path_of(i) (an mmap is ~1 ms, so this is cheap) rather than borrowing the
-  // slot's. Defined inline so it needs no .cpp definition.
+  /// An owning handle on slot `i`'s model, so a decode can outlive a
+  /// remove_comparison(). The MAPPING is not covered — MappedFile is move-only and
+  /// dies with the slot, so open your own mapping of path_of(i) instead.
   std::shared_ptr<const ir::Model> model_ptr_of(size_t i) const {
     const Comparison* c = slot(i);
     return c ? c->model : nullptr;
@@ -131,23 +120,18 @@ class DiffLoader {
   // --- Single-comparison surface == the ACTIVE slot --------------------------
   // Pre-#36 API, unchanged in meaning for the one-comparison case.
 
-  // Clear ALL comparisons and load `path` as the only one (the pre-#36 behavior
-  // of this call: newest load wins, replacing whatever was there).
+  /// Clear ALL comparisons and load `path` as the only one.
   void load_comparison(const ModelSession& primary, const std::string& path);
 
-  // Drain completions (call once per frame from the main thread, after the
-  // primary session's update()). Drains every slot's completions.
+  /// Drain every slot's completions; once per frame, after ModelSession::update().
   void update();
 
-  // Clear ALL comparisons (exit diff mode).
-  void clear();
+  void clear();  // exit diff mode
 
-  // #35: node-matching strategy for the diff. set_match re-runs the diff INLINE
-  // against EVERY already-loaded comparison (bounded main-thread work, same as
-  // the post-load diff) when the mode changes — no reload. No-op if the mode is
-  // unchanged. The strategy is loader-wide: showing a ladder where each rung used
-  // a different matching rule would make the columns incomparable.
+  /// Loader-wide matching strategy: showing a ladder whose rungs matched
+  /// differently would make the columns incomparable.
   DiffMatch match() const { return match_; }
+  /// Re-diffs every already-loaded slot inline, no reload; a no-op when unchanged.
   void set_match(DiffMatch m);
 
   DiffLoadState state() const { return state_of(active_); }
@@ -155,61 +139,48 @@ class DiffLoader {
   const std::string& path() const { return path_of(active_); }
   const ir::Model* model() const { return model_of(active_); }
 
-  // The diff of (primary graph snapshot) vs (active comparison graph). Null until
-  // that slot is Ready.
+  /// Null until the active slot is Ready.
   const ModelDiffResult* diff() const { return diff_of(active_); }
 
-  // Which primary graph index the ACTIVE diff was computed against. The view must
-  // only tint when this equals the primary session's current graph AND the node
-  // index is in range (guard against push_graph/pop_graph invalidation).
+  /// The view may tint only when this equals the primary's current graph and the
+  /// node index is in range (push_graph/pop_graph can invalidate it).
   uint32_t primary_graph() const { return primary_graph_of(active_); }
 
-  // The primary session generation the ACTIVE diff was computed against. The view
-  // must require this equals the primary's live generation() before tinting — a
-  // graph-index match alone is insufficient because current_graph_ resets to 0 on
-  // every open, so a reloaded primary would otherwise be painted with the
-  // previous model's stale per-node diff status.
+  /// The view must also require this to equal the primary's live generation(): a
+  /// graph-index match alone is not enough, because current_graph_ resets to 0 on
+  /// every open, so a reloaded primary would be tinted with stale status.
   uint64_t primary_generation() const { return primary_generation_of(active_); }
   bool active() const { return active_of(active_); }
 
-  // Identity of the primary ModelSession the ACTIVE diff was loaded against (#62:
-  // with multi-model tabs, each tab has its OWN session, and per-session
-  // generation counters both start at 0 — so a generation+graph match no longer
-  // uniquely identifies the model. The view must additionally require this equals
-  // the address of the session it is about to tint, or a diff computed for tab A
-  // would paint tab B's unrelated graph). Pointer identity only — NEVER
-  // dereferenced by the view; App clears the diff when this session's tab closes
-  // so the pointer can't dangle. nullptr when no comparison is loaded.
+  /// Pointer identity only, never dereferenced — with multi-model tabs each has
+  /// its own session and generation counters all start at 0, so a graph+generation
+  /// match does not identify the model. App clears the diff when the tab closes.
   const ModelSession* primary_session() const {
     return primary_session_of(active_);
   }
 
  private:
-  // One comparison slot. Non-copyable (MappedFile is move-only), held by
-  // unique_ptr so a vector resize can never move a slot a worker's completion
-  // lambda is about to write through.
+  // Non-copyable (MappedFile is move-only) and held by unique_ptr, so a vector
+  // resize can never move a slot a completion lambda is writing through.
   struct Comparison {
     MappedFile file;
     std::string model_dir;
-    std::shared_ptr<const ir::Model> model;
+    std::shared_ptr<const ir::Model> model;  // shared with diff jobs
     std::unique_ptr<ModelDiffResult> diff;
     ProgressSink progress;
 
     DiffLoadState state = DiffLoadState::Empty;
     std::string error;
     std::string path;
-    uint32_t primary_graph = 0;
+    uint32_t primary_graph = 0;  // snapshotted at load time
     uint64_t primary_generation = UINT64_MAX;
     const ModelSession* primary_session = nullptr;
     uint64_t token = 0;  // newest load into THIS slot wins
   };
 
-  // Start an async load into an existing slot. Shared by add/reload/load.
   void start_load(Comparison& c, const ModelSession& primary,
                   const std::string& path);
-  // Re-run the diff for one loaded slot against the primary it snapshotted.
-  // Main-thread, inline, bounded. Used by set_match.
-  void rediff(Comparison& c);
+  void rediff(Comparison& c);  // inline, main-thread; used by set_match
 
   Comparison* slot(size_t i) { return i < comps_.size() ? comps_[i].get() : nullptr; }
   const Comparison* slot(size_t i) const {
@@ -219,7 +190,7 @@ class DiffLoader {
   JobSystem& jobs_;
   std::vector<std::unique_ptr<Comparison>> comps_;
   size_t active_ = 0;
-  DiffMatch match_ = DiffMatch::NameThenTopology;  // #35, loader-wide
+  DiffMatch match_ = DiffMatch::NameThenTopology;  // loader-wide
 };
 
 }  // namespace netvis

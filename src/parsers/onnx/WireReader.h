@@ -21,46 +21,47 @@
 
 namespace netvis::onnx {
 
+/// Protobuf wire types, as encoded in the low 3 bits of a field tag.
 enum class WireType : uint8_t {
   Varint = 0,
   Fixed64 = 1,
   LenDelim = 2,
   StartGroup = 3,  // deprecated groups; we reject
-  EndGroup = 4,
+  EndGroup = 4,    // deprecated; rejected
   Fixed32 = 5,
 };
 
-// A parsed field header.
+/// A parsed field header: field_number is tag >> 3, wire_type is tag & 7.
 struct FieldHeader {
   uint32_t field_number = 0;
   WireType wire_type = WireType::Varint;
 };
 
-// A length-delimited sub-range as an absolute [offset,len) into the source
-// buffer, plus a pointer to its first byte. Used to snapshot nested messages
-// and to record tensor payload locations WITHOUT reading the bytes.
+/// A length-delimited sub-range as an absolute [offset,len) into the source buffer,
+/// plus a pointer to its first byte. Lets a nested message or a tensor payload be
+/// located WITHOUT reading its bytes.
 struct SubRange {
   const uint8_t* ptr = nullptr;
-  uint64_t offset = 0;  // absolute offset into the mmap'd file
+  uint64_t offset = 0;  // absolute offset into the mapped file
   uint64_t len = 0;
 };
 
-// WireReader wraps a ByteReader and adds protobuf-specific decoding. It carries
-// a `base_offset`: the absolute file offset of byte 0 of the underlying reader,
-// so nested sub-ranges can report absolute mmap offsets for TensorRef.
+/// WireReader wraps a ByteReader with protobuf decoding. It carries a
+/// `base_offset`, the absolute file offset of byte 0, so nested sub-ranges can
+/// report absolute mmap offsets for TensorRef.
 class WireReader {
  public:
+  /// `base_offset` is the absolute file offset of `data[0]`.
   WireReader(const uint8_t* data, uint64_t size, uint64_t base_offset = 0)
       : br_(data, size), base_(base_offset) {}
 
   bool at_end() const { return br_.at_end(); }
-  uint64_t pos() const { return br_.pos(); }
+  uint64_t pos() const { return br_.pos(); }  // relative to the range start
   uint64_t base_offset() const { return base_; }
-  // Absolute file offset of the current cursor position.
   uint64_t abs_pos() const { return base_ + br_.pos(); }
 
-  // Read a base-128 varint (LEB128) as u64. Rejects overlong (>10 byte)
-  // encodings and truncation with a byte-offset error.
+  /// Base-128 varint as u64. Rejects an overlong (>10 byte) encoding and
+  /// truncation, with an error carrying the byte offset.
   Result<uint64_t> read_varint() {
     uint64_t result = 0;
     int shift = 0;
@@ -76,7 +77,7 @@ class WireReader {
     return err("varint too long / unterminated", base_ + start);
   }
 
-  // Read a field header (tag varint -> field number + wire type).
+  /// Tag varint -> field number and wire type. Field number 0 is rejected.
   Result<FieldHeader> read_tag() {
     uint64_t start = br_.pos();
     auto t = read_varint();
@@ -109,9 +110,9 @@ class WireReader {
     return *r;
   }
 
-  // Read a length-delimited chunk, returning an absolute sub-range WITHOUT
-  // copying. Advances past the chunk. Used for nested messages, strings, and
-  // (crucially) tensor payloads whose bytes we must NOT touch.
+  /// A length-delimited chunk as an absolute sub-range, WITHOUT copying, advancing
+  /// past it. Used for nested messages, strings and tensor payloads, whose bytes
+  /// must never be touched.
   Result<SubRange> read_len_delim() {
     uint64_t lenpos = br_.pos();
     auto ln = read_varint();
@@ -127,7 +128,8 @@ class WireReader {
     return sr;
   }
 
-  // Read a length-delimited field as a std::string (names/keys only).
+  /// A length-delimited field copied into a std::string — names and keys only,
+  /// never payload bytes.
   Result<std::string> read_string() {
     auto sr = read_len_delim();
     if (!sr) return sr.error();
@@ -137,8 +139,8 @@ class WireReader {
                        static_cast<size_t>(sr->len));
   }
 
-  // Skip a field whose wire type we don't handle for this message, so unknown
-  // fields never abort a parse (forward-compat with newer ONNX).
+  /// Skip a field whose wire type this message does not handle, so an unknown field
+  /// never aborts a parse (forward-compat with newer ONNX).
   Result<bool> skip_field(WireType wt) {
     switch (wt) {
       case WireType::Varint: {
@@ -166,7 +168,7 @@ class WireReader {
     }
   }
 
-  // Sub-reader over a nested sub-range, carrying the correct absolute base.
+  /// A sub-reader over a nested range, carrying the correct absolute base.
   static WireReader sub(const SubRange& sr) {
     return WireReader(sr.ptr, sr.len, sr.offset);
   }

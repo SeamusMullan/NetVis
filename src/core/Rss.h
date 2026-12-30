@@ -18,28 +18,22 @@
 // say so — deltas of a monotonic maximum are a LOWER bound on that stage's cost,
 // never an exact figure. State which you are reporting; do not imply precision
 // the counter cannot give.
+
 #pragma once
 
 #include <cstdint>
 
 namespace netvis {
 
-// Peak resident-set size in bytes since process start, or 0 if the platform
-// counter is unavailable. Never throws, never allocates, cheap enough to call
-// between bench stages.
-//
-// Linux:   /proc/self/status VmHWM
-// macOS:   task_info / MACH_TASK_BASIC_INFO resident_size_max
-// Windows: GetProcessMemoryInfo PeakWorkingSetSize
-//
-// A 0 return means "unknown", NOT "no memory used" — a caller reporting this
-// must render it as unknown rather than as a zero measurement (the honesty rule
-// the analyzer already follows for unresolved shapes).
+/// Peak resident-set size in bytes. Returns 0 when the platform counter is
+/// unavailable, and 0 means UNKNOWN, not "no memory used": render it as unknown.
+/// Never throws, never allocates, cheap enough to call between bench stages.
 uint64_t peak_rss_bytes();
 
-// Current resident-set size in bytes, or 0 if unavailable. Unlike the peak, this
-// falls as memory is released, so it is the right figure for "how much is held
-// right now, after the model is open".
+/// Current resident-set size in bytes.
+///
+/// Unlike the peak, this falls as memory is released, so it is the right figure
+/// for "how much is held right now, after the model is open".
 uint64_t current_rss_bytes();
 
 }  // namespace netvis

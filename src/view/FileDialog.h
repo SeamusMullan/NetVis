@@ -24,18 +24,14 @@
 
 namespace netvis {
 
-// Pure path/filter helpers, in the header rather than the .cpp so netvis_tests
-// can exercise them: FileDialog.cpp is GUI/platform code compiled into the
-// `netvis` target only, and the test executable links netvis_core alone.
+/// Pure path/filter helpers, in the header rather than the .cpp so netvis_tests
+/// can exercise them: FileDialog.cpp is GUI/platform code linked into `netvis` only.
 namespace detail {
 
 inline bool is_path_separator(char c) { return c == '/' || c == '\\'; }
 
-// Drop trailing path separators from a picked path. A macOS package (a
-// `.mlpackage` bundle) comes back from the system chooser as "/a/M.mlpackage/",
-// and callers that show the file name or compare paths as strings (tab title,
-// diff ladder, Recent list) want the same string a drag-and-drop gives. A bare
-// root ("/" or "C:\") is kept as is.
+/// Drop trailing separators so a picked `.mlpackage/` matches what drag-and-drop
+/// gives; a bare root ("/" or "C:\") is kept as is.
 inline std::string strip_trailing_separators(std::string s) {
   while (s.size() > 1 && is_path_separator(s.back())) {
     if (s.size() == 3 && s[1] == ':') break;  // "C:\" is a root; "C:" is not
@@ -44,9 +40,8 @@ inline std::string strip_trailing_separators(std::string s) {
   return s;
 }
 
-// Last path component, ignoring trailing separators ("/a/M.mlpackage/" ->
-// "M.mlpackage"); the whole path when it has no separator. The view aliases
-// `path`, so the caller's string must outlive it.
+/// Last path component, ignoring trailing separators. The returned view aliases
+/// `path`, which must outlive it.
 inline std::string_view basename_of(std::string_view path) {
   size_t end = path.size();
   while (end > 0 && is_path_separator(path[end - 1])) --end;
@@ -55,8 +50,8 @@ inline std::string_view basename_of(std::string_view path) {
   return slash == std::string_view::npos ? path : path.substr(slash + 1);
 }
 
-// Strip everything after the first newline (a chooser prints one path per line;
-// we never ask for multi-select) plus any trailing CR/whitespace.
+/// First line only (a chooser prints one path per line; we never ask for
+/// multi-select), with any trailing CR or space removed.
 inline std::string first_line(std::string s) {
   const size_t nl = s.find('\n');
   if (nl != std::string::npos) s.resize(nl);
@@ -64,17 +59,16 @@ inline std::string first_line(std::string s) {
   return s;
 }
 
-// "*.png" -> ".png". Empty when the pattern is not a simple suffix glob.
+/// "*.png" -> ".png"; empty when the pattern is not a simple suffix glob.
 inline std::string suffix_of(const std::string& pattern) {
   if (pattern.size() < 3 || pattern.compare(0, 2, "*.") != 0) return {};
   if (pattern.find_first_of("*?[", 2) != std::string::npos) return {};
   return pattern.substr(1);
 }
 
-// A Save chooser hands back exactly what the user typed. If that has no
-// extension, apply the first filter's so "diff" becomes "diff.md" — the export
-// writers key off the caller's format, not the name, so a bare name would
-// otherwise produce an extension-less file.
+/// A Save chooser hands back exactly what the user typed; apply the first filter's
+/// suffix when the name has none, so "diff" becomes "diff.md" and the export
+/// writers, which key off the caller's format, still get an extension.
 inline std::string apply_default_extension(
     std::string path, const std::vector<std::string>& patterns) {
   if (path.empty() || patterns.empty()) return path;
@@ -84,13 +78,9 @@ inline std::string apply_default_extension(
   return path + suffix_of(patterns.front());
 }
 
-// "*.onnx" -> "*.[oO][nN][nN][xX]". The GTK and Qt choosers match a glob
-// case-sensitively on Linux, yet detection lowercases the extension, so
-// `Model.ONNX` opens by drag-and-drop but would be hidden by a plain "*.onnx"
-// filter. Only the Linux helper choosers get this, and only for Open (see
-// helper_globs); tinyfd's macOS path slices the plain "*.ext" itself, so
-// openable_patterns() stays plain. Anything that is not a simple suffix glob is
-// returned unchanged.
+/// "*.onnx" -> "*.[oO][nN][nN][xX]": the GTK/Qt choosers match case-sensitively
+/// while detection lowercases, so "Model.ONNX" would be hidden. Anything that is
+/// not a simple suffix glob is returned unchanged.
 inline std::string case_folded_glob(const std::string& pattern) {
   if (suffix_of(pattern).empty()) return pattern;
   std::string out = "*.";
@@ -111,18 +101,11 @@ inline std::string case_folded_glob(const std::string& pattern) {
   return out;
 }
 
-// The space-separated glob list the Linux helper choosers take.
-//
-// Open (`open` true): case-folded, so `Model.ONNX` is listed under "All supported
-// models" the way detection treats it.
-//
-// Save (`open` false): the plain globs, never folded. A Save chooser uses its
-// filter to pick the extension it appends to a bare name, and KDE's KFileWidget
-// (what kdialog and qarma show on Plasma) deliberately skips any pattern holding
-// '[' or ']' when it works that out. A folded "*.[nN][pP][yY]" therefore stops it
-// appending ".npy" AND makes its overwrite check run on the bare name; NetVis
-// adds the suffix afterwards (apply_default_extension), so an existing "w.npy"
-// would be replaced without a prompt. Plain "*.npy" keeps both working.
+// Space-separated glob list. Open folds case; Save never does: KDE's KFileWidget
+// (kdialog, qarma) skips patterns holding '[' when it picks the extension to
+// append and when it checks for overwrite, so a folded "*.[nN][pP][yY]" would
+// replace an existing "w.npy" without a prompt. apply_default_extension adds the
+// suffix afterwards instead.
 inline std::string helper_globs(const std::vector<std::string>& patterns,
                                 bool open) {
   std::string out;
@@ -133,28 +116,18 @@ inline std::string helper_globs(const std::vector<std::string>& patterns,
   return out;
 }
 
-// kdialog takes ONE argument holding newline-separated filters.
-//
-// Open: Qt-style "Description (globs)" followed by "All files (*)", so a format
-// with no listed extension (a WASM-plugin format, or a file detection would
-// accept under another name) can still be picked. The Qt style is deliberate:
-// kdialog hands the argument to QFileDialog::setNameFilter after turning every
-// '|' into a newline, so the KDE-style "globs|Description" would become two
-// filters, the second one a glob list made of the words of the label (it would
-// match files literally named "All" or "files"). A filter without '|' reaches Qt
-// unchanged, and the Plasma platform theme reads the parenthesised globs.
-//
-// Save: the single "globs|Description" filter, as before #135. No "All files"
-// entry (a Save chooser has no use for one) and no change to what KDE's save
-// dialog does with the filter.
+// kdialog takes ONE newline-separated argument. Open uses Qt's
+// "Description (globs)" plus an "All files" entry, because kdialog turns every
+// '|' into a newline: KDE-style "globs|Description" would split into two filters.
+// Save keeps the single "globs|Description" filter.
 inline std::string kdialog_filter(const std::string& globs,
                                   const std::string& description, bool open) {
   if (!open) return globs + "|" + description;
   return description + " (" + globs + ")\nAll files (*)";
 }
 
-// The repeated --file-filter arguments of the zenity family. Open gets the model
-// filter followed by an "All files" entry; Save gets the model filter only.
+/// Repeated --file-filter arguments for the zenity family: the model filter, plus
+/// an "All files" entry on Open only.
 inline std::vector<std::string> zenity_filters(const std::string& globs,
                                                const std::string& description,
                                                bool open) {
@@ -168,20 +141,14 @@ inline std::vector<std::string> zenity_filters(const std::string& globs,
 }  // namespace detail
 
 
-// "mlpackage" is the one extension the Open choosers offer that detect_format()
-// does not act on: a CoreML bundle is a directory that engine/ModelPath resolves
-// to its inner model, and macOS choosers treat a package as a single file, so
-// listing it lets the bundle be picked there. The GTK/Qt/Win32 choosers cannot
-// select a directory; drag-and-drop or the CLI argument still open it. Anything
-// else the detector acts on is NOT listed here - it comes from kExtensionFormats.
+/// Extensions the Open choosers offer that detect_format() does not act on:
+/// "mlpackage" is a CoreML bundle (a directory engine/ModelPath resolves) which
+/// macOS choosers can still pick as one file. GTK/Qt/Win32 cannot select it.
 inline constexpr std::string_view kDialogOnlyExtensions[] = {"mlpackage"};
 
-// Every extension the "open a model" choosers offer (App::open_file_dialog and
-// the DiffPanel comparison picker both build their filter from this): the
-// detector's own table (kExtensionFormats, parsers/Parser.h) in table order, then
-// kDialogOnlyExtensions. There is no second hand-kept list, so a format that
-// parses cannot be unpickable and a stale or misspelled entry cannot exist.
-// Lowercase, no dot.
+/// Every extension the Open choosers offer: the detector's own table
+/// (kExtensionFormats) in table order, then kDialogOnlyExtensions. There is no
+/// second hand-kept list, so a format that parses cannot be unpickable.
 inline std::vector<std::string_view> openable_extensions() {
   std::vector<std::string_view> out;
   out.reserve(std::size(kExtensionFormats) + std::size(kDialogOnlyExtensions));
@@ -192,12 +159,11 @@ inline std::vector<std::string_view> openable_extensions() {
   return out;
 }
 
-// First filter in the chooser. The Linux helpers (zenity family, and kdialog)
-// and Windows follow it with an "All files" entry; macOS's chooser takes a list
-// of types only, so it shows neither this label nor an "All files" fallback.
+/// First filter in the chooser; macOS's chooser takes types only and shows neither
+/// this label nor an "All files" fallback.
 inline constexpr const char* kOpenFilterDescription = "All supported models";
 
-// openable_extensions() as chooser globs ("*.onnx", ...), in the same order.
+/// openable_extensions() as chooser globs ("*.onnx"), in the same order.
 inline std::vector<std::string> openable_patterns() {
   std::vector<std::string> out;
   for (const std::string_view ext : openable_extensions()) {
@@ -206,65 +172,70 @@ inline std::vector<std::string> openable_patterns() {
   return out;
 }
 
+/// One in-flight native file chooser, polled once per frame.
 class FileDialog {
  public:
+  /// Whether the chooser opens an existing file or picks a save path.
   enum class Mode { Open, Save };
 
   FileDialog() = default;
-  // Starts the chooser immediately. `patterns` are globs ("*.onnx"); on Save the
-  // first pattern's extension is appended when the user typed a bare name.
-  // `default_path` seeds the file name (Save) or the start folder (Open).
+  /// Starts the chooser immediately. `patterns` are globs ("*.onnx"); on Save the
+  /// first pattern's extension is appended to a bare name. `default_path` seeds the
+  /// file name (Save) or the start folder (Open).
   FileDialog(Mode mode, const std::string& title, const std::string& default_path,
              const std::vector<std::string>& patterns,
              const std::string& filter_description);
 
+  /// Ask any running chooser to quit and abandon it.
   ~FileDialog();
   FileDialog(FileDialog&&) noexcept = default;
   FileDialog& operator=(FileDialog&&) noexcept = default;
+  /// Not copyable: the chooser state is shared with a worker thread.
   FileDialog(const FileDialog&) = delete;
   FileDialog& operator=(const FileDialog&) = delete;
 
+  /// True while a chooser is running.
   bool in_flight() const { return state_ != nullptr; }
 
-  // Non-blocking; call once per frame. Returns true exactly once — on the frame
-  // the chooser closes. *out is the picked path, or empty when the user
-  // cancelled.
+  /// Non-blocking; call once per frame. Returns true exactly once, on the frame the
+  /// chooser closes; *out is the picked path, or empty when the user cancelled.
   bool poll(std::string* out);
 
  private:
-  // Shared with the (detached) worker thread and defined in the .cpp. Held by
-  // shared_ptr so destroying the FileDialog never has to wait for a chooser the
-  // user has not answered: the destructor asks the helper to quit and walks
-  // away, and the worker tidies up against a state block that outlives it.
+  // Shared with the (detached) worker thread, defined in the .cpp. Held by
+  // shared_ptr so destroying the FileDialog never waits for an unanswered chooser:
+  // the destructor asks the helper to quit and walks away.
   struct State;
-  std::shared_ptr<State> state_;
+  std::shared_ptr<State> state_;  // owns the block shared with the worker
 };
 
-// False only on Linux with no chooser binary installed. Call sites turn it into
-// a toast instead of opening a dialog that can never appear.
+/// False only on Linux with no chooser binary installed; call sites turn it into a
+/// toast instead of opening a dialog that can never appear.
 bool file_dialog_available();
 
-// Panel-friendly wrapper: one in-flight chooser plus a caller-chosen tag, so a
-// draw function can start a dialog on click and finish the work a few frames
-// later. Hold one as a function-local static.
+/// One in-flight chooser plus a caller-chosen tag, so a draw function can start a
+/// dialog on click and finish the work a few frames later. Hold it as a
+/// function-local static.
 class DeferredFileDialog {
  public:
-  // No-op while a chooser is already up (a second one would race the first).
+  /// No-op while a chooser is already up (a second would race the first). `tag` is
+  /// handed back by ready().
   void start(FileDialog::Mode mode, const std::string& title,
              const std::string& default_path,
              const std::vector<std::string>& patterns,
              const std::string& filter_description, int tag = 0);
 
+  /// True while a chooser is up.
   bool busy() const { return active_; }
 
-  // True once, on the frame the chooser closes with a pick. Cancellation clears
-  // the request and returns false.
+  /// True once, on the frame the chooser closes with a pick; cancellation clears
+  /// the request and returns false. `tag` receives the value passed to start().
   bool ready(std::string* out, int* tag = nullptr);
 
  private:
-  FileDialog dialog_;
-  bool active_ = false;
-  int tag_ = 0;
+  FileDialog dialog_;   // the chooser this wrapper owns
+  bool active_ = false; // true while a chooser is up
+  int tag_ = 0;         // tag handed back by ready()
 };
 
 }  // namespace netvis

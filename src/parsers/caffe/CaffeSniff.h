@@ -13,21 +13,19 @@
 
 namespace netvis::caffe {
 
-// True if the first min(n, 4096) bytes contain no byte in 0x00-0x08, 0x0E-0x1F
-// or 0x7F (TAB, LF, VT, FF, CR and UTF-8 bytes >= 0x80 are fine). Every binary
-// NetParameter with a layer contains such a byte (the `layer` / `layers` tags).
+/// True when the first min(n, 4096) bytes hold no binary-only byte (0x00-0x08,
+/// 0x0E-0x1F, 0x7F; TAB, LF, CR and UTF-8 bytes >= 0x80 are fine). Every binary
+/// NetParameter with a layer contains such a byte.
 bool is_text_prefix(const uint8_t* d, uint64_t n);
 
-// Text NetParameter: only NetParameter field names at the top level, and the
-// first `layer` / `layers` block carries a plausible `type` (a modern type
-// string, a V1 LayerType identifier / number, or a V0 `layer { }`).
+/// True when the buffer looks like a text NetParameter: NetParameter field names at
+/// the top level, and the first `layer`/`layers` block carrying a plausible `type`.
 bool looks_like_prototxt(const uint8_t* d, uint64_t n);
 
-// Binary NetParameter: only NetParameter field numbers with their schema wire
-// types at the top level (a field-1 VARINT — ONNX ir_version, SavedModel
-// schema_version, CoreML specificationVersion — is rejected, and so is a second
-// field 1, e.g. a GraphDef's repeated `node`), and the first layer peek finds a
-// plausible type (or, for a V0 layer, a printable name / plausible type string).
+/// True when the buffer looks like a binary NetParameter: NetParameter field numbers
+/// with their schema wire types at the top level (a field-1 VARINT — ONNX
+/// ir_version, CoreML specificationVersion — is rejected), and a plausible type in
+/// the first layer peek.
 bool looks_like_caffemodel(const uint8_t* d, uint64_t n);
 
 }  // namespace netvis::caffe

@@ -17,9 +17,9 @@
 
 namespace netvis {
 
-// Read-only view of a file's bytes. Owns the mapping; RAII-closed on destruction.
-// Thread-safety: after a successful map, the byte range is immutable, so many
-// threads may read concurrently without synchronization.
+/// Read-only view of a file's bytes. Owns the mapping; RAII-closed on destruction.
+/// After a successful map the byte range is immutable, so many threads may read it
+/// concurrently without synchronization.
 class MappedFile {
  public:
   MappedFile() = default;
@@ -27,13 +27,13 @@ class MappedFile {
 
   MappedFile(MappedFile&&) noexcept;
   MappedFile& operator=(MappedFile&&) noexcept;
-  MappedFile(const MappedFile&) = delete;
+  MappedFile(const MappedFile&) = delete;  // a mapping has a single owner
   MappedFile& operator=(const MappedFile&) = delete;
 
-  // Map `path` read-only. Returns an error if the file can't be opened/mapped.
+  /// Map `path` read-only. The error names the failing step and the path.
   static Result<MappedFile> open(const std::string& path);
 
-  const uint8_t* data() const { return data_; }
+  const uint8_t* data() const { return data_; }  // nullptr when unmapped
   uint64_t size() const { return size_; }
   const std::string& path() const { return path_; }
   bool valid() const { return data_ != nullptr; }
@@ -45,7 +45,7 @@ class MappedFile {
 
   // Platform handles, type-erased to keep the header clean.
   void* platform_handle_ = nullptr;  // fd (as intptr) on POSIX; HANDLEs on Win
-  void* platform_handle2_ = nullptr;
+  void* platform_handle2_ = nullptr;  // second handle: mapping (Win) only
 
   void close();
 };

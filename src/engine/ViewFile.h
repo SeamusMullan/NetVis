@@ -54,12 +54,12 @@ inline constexpr size_t kTableFilterUiBytes = 256;
 inline constexpr float kViewFileMinZoom = 0.02f;
 inline constexpr float kViewFileMaxZoom = 4.0f;
 
-// A model-independent collapse request: collapse every group / expand every group.
-// Works on any model, unlike `expanded`, which is a bitset over THIS model's groups.
+/// Collapse every group / expand every group. Model-independent, unlike `expanded`,
+/// which is a bitset over THIS model's groups.
 enum class CollapseShorthand : uint8_t { All, None };
 
-// Every field is optional: absent means "keep the live value". `model` is the
-// exception only because "" already means "no model recorded".
+/// Every field is optional: absent means "keep the live value". `model` is the
+/// exception only because "" already means "no model recorded".
 struct ViewFile {
   std::string model;                                   // "" when absent
   // The directory the file was read from (read_view_file), "" when it came from
@@ -98,6 +98,7 @@ struct ViewFile {
   }
 };
 
+/// Why a view file could not be loaded, or None.
 enum class ViewFileErrorKind : uint8_t {
   None = 0,
   Io,            // missing / unreadable / short read
@@ -109,6 +110,7 @@ enum class ViewFileErrorKind : uint8_t {
   Invalid,       // bad "version", or a string/array over its limit
 };
 
+/// The result of a load: the accepted fields, warnings, and any error.
 struct ViewFileLoad {
   ViewFile file;
   std::vector<std::string> warnings;     // ignored keys; human readable
@@ -117,93 +119,69 @@ struct ViewFileLoad {
   bool ok() const { return error_kind == ViewFileErrorKind::None; }
 };
 
-// Parse a view file's bytes. Never throws. All-or-nothing on structure, key-by-key
-// on values (see the file header).
+/// Parse a view file's bytes. Never throws. All-or-nothing on structure, key-by-key
+/// on values: a bad structure applies nothing, a bad value keeps its live value.
 ViewFileLoad parse_view_file(std::string_view bytes);
 
-// Read `path` and parse it. The size is checked with file_size() BEFORE any byte is
-// read, so a hostile 40 GB "view file" costs nothing.
+/// Read `path` and parse it. The size is checked with file_size() BEFORE any byte is
+/// read, so a hostile 40 GB "view file" costs nothing.
 ViewFileLoad read_view_file(const std::string& path);
 
-// Deterministic JSON (nlohmann sorts keys) for every PRESENT field. Written with the
-// `replace` UTF-8 error handler: the document carries a model PATH, which is not
-// guaranteed to be valid UTF-8 on Linux, and a save must not throw. Indented for
-// people to read, unless that form would exceed kMaxViewFileBytes (a model with
-// hundreds of thousands of collapse groups): then the compact form, which is about
-// half the size. If even that is over the limit the text is still returned, and the
-// caller must check `size() <= kMaxViewFileBytes` before writing a file that this
-// build would refuse to load.
+/// Deterministic JSON for every PRESENT field, keys sorted. Uses the `replace` UTF-8
+/// handler so a model path that is not valid UTF-8 cannot make a save throw. Falls back
+/// to compact form; the caller must still check size() <= kMaxViewFileBytes.
 std::string serialize_view_file(const ViewFile& f);
 
-// The view file that reproduces `s`. Sets every field except `collapse` (a hand-
-// written convenience that a snapshot, which has the full bitset, never needs).
-// Anything the reader would reject as over-limit (a path or filter longer than
-// kMaxViewFileString, more than kMaxViewFileGroups groups) is left OUT and, when
-// `dropped` is given, named there, as is a `pinned` list cut to kMaxViewFilePinned.
+/// The view file that reproduces `s`; sets every field except `collapse`. Anything the
+/// reader would reject as over-limit is left out and, when `dropped` is given, named
+/// there.
 ViewFile view_file_from_snapshot(const ViewSnapshot& s, const std::string& model_path,
                                  uint32_t graph, HeatmapMetric heatmap_metric,
                                  bool heatmap_log_scale,
                                  std::vector<std::string>* dropped = nullptr);
 
-// The "model" string to record in a view file saved at `view_file_path` for the model
-// at `model_path`: the path RELATIVE to the view file's directory when the model sits
-// inside that directory (so the pair can be committed together or moved between
-// machines), otherwise `model_path` unchanged. Lexical only: nothing is resolved
-// through links and the file system is not consulted beyond making paths absolute.
+/// The "model" string to record: relative to the view file's directory when the model
+/// sits inside it (so the pair can be committed together), otherwise unchanged. Lexical
+/// only: nothing is resolved through links.
 std::string model_path_for_view_file(const std::string& model_path,
                                      const std::string& view_file_path);
 
-// Is `saved` (the file's "model") the same model as `live`? false if either is empty;
-// otherwise compares weakly_canonical forms, so `./m.onnx` and `/abs/m.onnx` match
-// (the #56 reader used plain string equality and they did not); falls back to string
-// equality if canonicalisation fails. A RELATIVE `saved` is tried against the process
-// working directory (what #56 and its relative-path files meant) and, when
-// `view_dir` is not empty, against `view_dir` (what a hand-written or committed file
-// means); either one naming the live file is a match.
+/// Whether `saved` names the same model as `live`: false if either is empty, else a
+/// weak-canonical comparison (falling back to string equality). A relative `saved` is
+/// tried against the working directory and against `view_dir`.
 bool same_model_path(const std::string& saved, const std::string& live,
                      const std::string& view_dir = std::string());
 
 // --- Overlay: which parts of the file apply to THIS model? ----------------------
 
-// The collapse configuration the overlay decided on, plus why.
+/// The collapse configuration the overlay decided on, plus why.
 struct CollapsePlan {
   std::vector<bool> expanded;           // one per live group; true = expanded
   std::vector<std::string> notes;
 };
 
-// Rules, in order:
-//   * same model, `expanded` present, size == group count  -> the file's bitset;
-//   * same model, `expanded` present, wrong size           -> note, then fall through;
-//   * other model, `expanded` present                      -> note (a bitset is
-//                                                             model-specific), fall through;
-//   * `collapse` present: All -> every group collapsed (false), None -> every group
-//     expanded (true), at the live size;
-//   * otherwise                                            -> the live state.
+/// The collapse configuration the file asks for. A same-model `expanded` bitset wins
+/// when its size matches the live group count; otherwise `collapse` (All/None) applies;
+/// otherwise the live state. Every fall-through adds a note.
 CollapsePlan plan_collapse(const ViewFile& f, const std::vector<bool>& live_expanded,
                            bool same_model);
 
+/// The snapshot after the file was overlaid, plus what was skipped.
 struct ViewOverlayResult {
   ViewSnapshot snapshot;
   std::vector<std::string> notes;
 };
 
-// Overlay `f` onto `base` (the capture_view() of the live state; base.expanded.size()
-// is the live group count). Pure; nothing is applied to a session here.
-//   * Every model-agnostic field present in `f` overwrites the snapshot (zoom clamped).
-//   * The collapse plan above.
-//   * Model-specific indices apply only when `same_model`, and only when in range
-//     (selected_ir_node/path_a/path_b in [-1, node_count), selected_value in
-//     [-1, value_count)); an out-of-range index keeps the base value and adds a note.
-//     NEVER clamped to a nearby node: a wrong-but-plausible selection is worse than
-//     none. `pinned` drops entries >= node_count, keeps order, and says how many.
-//   * If !same_model and the file has model-specific keys: one note saying so.
+/// Overlay `f` onto `base` (the capture_view() of the live state); pure. Model-agnostic
+/// fields overwrite, zoom clamped. Model-specific indices apply only when `same_model`
+/// and in range — never clamped to a nearby node — and an out-of-range one adds a note.
 ViewOverlayResult overlay_view_file(const ViewFile& f, const ViewSnapshot& base,
                                     bool same_model, uint32_t node_count,
                                     uint32_t value_count);
 
 // --- What the user is told after File > Load View State -------------------------
 
-// How much of the file applied (drives the toast text).
+/// How much of the file applied (drives the toast text).
 enum class ViewApplyOutcome : uint8_t {
   Full,        // same model: everything that was in range applied
   OtherModel,  // another model: the model-independent settings applied
@@ -211,22 +189,20 @@ enum class ViewApplyOutcome : uint8_t {
   Failed,      // the model-specific half was refused (the model or graph moved under it)
 };
 
+/// One toast to show after a load.
 struct ViewLoadToast {
   std::string text;
   bool is_error = false;
 };
 
-// At most this many ignored-setting notes get a toast of their own; the rest are
-// summarised, so a badly stale file cannot bury the window in toasts.
+/// At most this many ignored-setting notes get their own toast; the rest are summarised.
 inline constexpr size_t kViewLoadMaxNoteToasts = 3;
 
-// The three strings #56 introduced (plus "could not be applied" for Failed).
+/// The toast text for an outcome; a static, never-null string.
 const char* view_file_outcome_text(ViewApplyOutcome o);
 
-// The toasts for a finished load, in display order. `notes` is everything the load
-// ignored and why (parse warnings, then overlay notes). A load that dropped
-// settings must not read as a clean success: the first toast says how many, and the
-// notes follow (capped). Failed is a single error toast and ignores `notes`.
+/// The toasts for a finished load, in display order. A load that dropped settings must
+/// not read as a clean success: the first toast says how many, then the notes (capped).
 std::vector<ViewLoadToast> view_load_toasts(ViewApplyOutcome o,
                                             const std::vector<std::string>& notes);
 

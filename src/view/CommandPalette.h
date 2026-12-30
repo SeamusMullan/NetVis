@@ -12,9 +12,16 @@
 // by the model search bar (engine/SearchIndex.h) — one matcher, consistent feel.
 // The palette owns no persistent state beyond ImGui's input buffer + a selected
 // index kept as a function-local static (single palette, main-thread ImGui).
+
 #pragma once
 
 namespace netvis {
 class App;
+
+/// Draw the command palette overlay when it is open.
+///
+/// Actions are rebuilt each frame from the live App state and ranked by the
+/// same fuzzy matcher the model search bar uses; Enter or a click runs the
+/// highlighted action and closes the palette. No-op when the palette is closed.
 void draw_command_palette(App& app);
 }  // namespace netvis

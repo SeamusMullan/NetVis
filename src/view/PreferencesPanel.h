@@ -21,16 +21,18 @@
 // from reset entirely: re-enabling a WASM plugin is a TRUST decision that went
 // through a confirmation dialog, and a preferences reset must never silently
 // undo a security choice.
+
 #pragma once
 
 namespace netvis {
 
 class App;
 
-// Draw the Preferences window when ViewState::show_preferences is set. Writes
-// changes straight through to the live ViewState and calls App::save_prefs() on
-// commit, so the window is not modal and has no separate apply step — the app
-// already updates live from these fields everywhere else.
+/// Draw the Preferences window when ViewState::show_preferences is set.
+///
+/// Writes changes straight through to the live ViewState and calls
+/// App::save_prefs() on commit, so the window is not modal and has no separate
+/// apply step — the app already updates live from these fields everywhere else.
 void draw_preferences_panel(App& app);
 
 }  // namespace netvis

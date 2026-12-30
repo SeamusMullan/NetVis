@@ -24,9 +24,9 @@
 
 namespace netvis {
 
-// Same as infer_shapes, but `mmap_base`/`mmap_size` (the model file mapping,
-// e.g. session.file().data()/.size()) let constant-driven ops resolve. Pass
-// base=nullptr for the pure structural subset (identical to the 3-arg form).
+/// Like infer_shapes, but can read constant inputs from the model mmap, so
+/// constant-driven ops resolve. Pass base=nullptr for the pure structural subset
+/// (identical to the 3-arg form).
 uint32_t infer_shapes_ext(ir::Model& model, uint32_t graph_index,
                           const uint8_t* mmap_base, size_t mmap_size,
                           ProgressSink* progress = nullptr);

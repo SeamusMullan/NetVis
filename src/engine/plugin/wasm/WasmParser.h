@@ -34,35 +34,34 @@
 
 namespace netvis::plugin::wasm {
 
-// Host-side parse limits (design §0.6). Every guest-supplied count is capped here
-// AND validated before any memory access.
+/// Host-side parse limits (design §0.6). Every guest-supplied count is capped here
+/// AND validated before any memory access.
 struct ParseLimits {
-  uint32_t max_graphs = 64;
-  uint32_t max_nodes = 5'000'000;
-  uint32_t max_values = 10'000'000;
-  uint32_t max_tensors = 5'000'000;
-  uint32_t max_metadata = 4096;
-  uint32_t max_intern_calls = 2'000'000;
-  // Aggregate (whole-Model) caps closing the unbounded-host-allocation DoS: a
-  // hostile guest can call the attribute / graph-IO / node imports in a fuel-metered
-  // loop, and imported-call fuel is NOT metered, so each must bound cumulative growth
-  // itself. Counted across ALL graphs (not per-graph) so max_graphs can't multiply them.
-  uint32_t max_attributes = 4'000'000;      // total ir::Attribute records
-  uint64_t max_attr_ints = 16'000'000;      // total int64 elements across attr-ints
-  uint64_t max_edge_refs = 40'000'000;      // total node input/output edge refs
-  uint32_t max_graph_io = 65'536;           // per-graph graph_inputs / graph_outputs
+  uint32_t max_graphs = 64;             ///< Most graphs one parse may declare.
+  uint32_t max_nodes = 5'000'000;       ///< Most nodes across all graphs.
+  uint32_t max_values = 10'000'000;     ///< Most values across all graphs.
+  uint32_t max_tensors = 5'000'000;     ///< Most tensors a parse may declare.
+  uint32_t max_metadata = 4096;  ///< Most metadata entries a parse may add.
+  uint32_t max_intern_calls = 2'000'000;  ///< Most host_intern_range calls.
+  /// Aggregate (whole-Model) caps closing the unbounded-host-allocation DoS:
+  /// imported-call fuel is not metered, so each of these must bound cumulative
+  /// growth itself. Counted across ALL graphs so max_graphs cannot multiply them.
+  uint32_t max_attributes = 4'000'000;  ///< total ir::Attribute records
+  uint64_t max_attr_ints = 16'000'000;  ///< int64 elements across attr-ints
+  uint64_t max_edge_refs = 40'000'000;  ///< total node input/output edge refs
+  uint32_t max_graph_io = 65'536;  ///< per-graph graph_inputs / graph_outputs
 };
 
-// A WASM parser plugin backed by an immutable .wasm image exporting netvis_can_parse
-// and netvis_parse (+ netvis_parser_abi_version). Self-labels its format via
-// host_set_model_info, so format()==Format::Unknown and priority() sits below all
-// built-ins (a plugin never hijacks a known format).
+/// A parser backed by an immutable .wasm image exporting netvis_can_parse and
+/// netvis_parse (+ netvis_parser_abi_version). It self-labels through
+/// host_set_model_info, so format() is Format::Unknown and priority() sits below all
+/// built-ins. nullptr when the image is unusable.
 std::unique_ptr<ParserPlugin> make_wasm_parser(
     std::string plugin_name, std::shared_ptr<const std::vector<uint8_t>> image);
 
-// Load a WASM parser sidecar (plugin.json + .wasm) and register it into the Registry
-// (only invoked for ENABLED plugins — the gate is Increment C). Empty string on
-// success, else a human-readable diagnostic. Defined in the .cpp; LEAD calls it.
+/// Load a WASM parser sidecar (plugin.json + .wasm) and register it into the
+/// Registry; only invoked for ENABLED plugins. Empty string on success, else a
+/// human-readable diagnostic. Defined in the .cpp; LEAD calls it.
 std::string load_wasm_parser_plugin(const std::string& plugin_json_path);
 
 }  // namespace netvis::plugin::wasm

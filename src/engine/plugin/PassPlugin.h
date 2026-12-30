@@ -17,23 +17,31 @@
 
 namespace netvis::plugin {
 
+/// ABI version a pass plugin must report from api_version().
 inline constexpr uint32_t kPassPluginAbiVersion = 1;
 
-struct Metric {                 // known=false renders as "—" (honest-unknown)
-  std::string name;
-  double      value = 0.0;
-  bool        known = false;
-  std::string unit;             // free label ("FLOP","MB","%")
+/// One metric a pass reports; known=false renders as "—" (honest-unknown).
+struct Metric {
+  std::string name;  // unique within one PassResult
+  double value = 0.0;  // meaningful only when `known`
+  bool known = false;
+  std::string unit;  // free label ("FLOP", "MB", "%")
 };
-struct PassResult { std::vector<Metric> metrics; };  // may be empty
+/// The metrics one pass produced for one graph; may be empty.
+struct PassResult { std::vector<Metric> metrics; };
 
+/// Computes named metrics over a parsed model and its cost report. Pure: sees
+/// ir::Model structure and the engine CostReport, never a weight buffer, and never
+/// throws.
 class PassPlugin {
  public:
   virtual ~PassPlugin() = default;
+  /// Human-readable pass name, for the UI and logs.
   virtual std::string_view display_name() const = 0;
-  // graph_index is the graph the report was built for. Never throws; no payload.
+  /// `report` must be the cost report for `graph_index`.
   virtual PassResult run(const ir::Model& model, uint32_t graph_index,
                          const CostReport& report) const = 0;
+  /// Must equal kPassPluginAbiVersion, else the plugin is refused.
   virtual uint32_t api_version() const = 0;
 };
 

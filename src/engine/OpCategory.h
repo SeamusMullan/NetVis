@@ -13,12 +13,9 @@
 
 namespace netvis {
 
-// NOTE: Other MUST remain the LAST enumerator — GraphNav's legend/filter loop
-// iterates `c <= static_cast<int>(OpCategory::Other)` and App::category_color
-// indexes a palette array by enum value with an Other-clamp. New categories are
-// inserted BEFORE Other (v0.4.0 added Attention/Recurrent/Quantize). No code
-// serializes OpCategory (not in LayoutCache/prefs), so Other's numeric shift is
-// safe; category_mask is uint32 so up to 32 categories fit.
+/// Other MUST stay the LAST enumerator: the legend loop iterates up to Other and the
+/// palette is indexed by enum value with an Other clamp. Insert new categories before
+/// it; nothing serializes this enum, so their numeric values may shift.
 enum class OpCategory : uint8_t {
   Conv,        // Conv, ConvTranspose, QLinearConv, ConvInteger
   MatMul,      // MatMul, Gemm, Linear, Einsum, QLinearMatMul, MatMulInteger, QGemm
@@ -34,17 +31,18 @@ enum class OpCategory : uint8_t {
   Attention,   // (v0.4.0) Attention, MultiHeadAttention
   Recurrent,   // (v0.4.0) LSTM, GRU, RNN
   Quantize,    // (v0.4.0) QuantizeLinear/DequantizeLinear/DynamicQuantizeLinear markers
-  Other,
+  Other,       // anything not matched above; must stay last
 };
 
-// Classify an op_type (case-insensitive on the leading token). Framework
-// prefixes (e.g. "com.microsoft.") are tolerated.
+/// Classify an op_type, case-insensitively on the leading token and tolerating a
+/// framework prefix such as "com.microsoft."; Other when nothing matches.
 OpCategory categorize_op(std::string_view op_type);
 
+/// Stable label for tests and legends, not the palette; "Other" when out of range.
 const char* category_name(OpCategory c);
 
-// Inverse of category_name: a manifest's "category" string -> enum, or nullopt if
-// it names no known category (so a typo is REJECTED, never silently -> Other).
+/// Inverse of category_name. nullopt for an unknown name, so a manifest typo is
+/// rejected rather than silently becoming Other.
 std::optional<OpCategory> category_from_name(std::string_view s);
 
 }  // namespace netvis

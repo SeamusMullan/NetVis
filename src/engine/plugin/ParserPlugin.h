@@ -31,36 +31,39 @@
 
 namespace netvis::plugin {
 
+/// ABI version a parser plugin must report from api_version().
 inline constexpr uint32_t kParserPluginAbiVersion = 1;
 
+/// Turns one whole file into an ir::Model; run ONCE on a worker thread. Built-ins
+/// register on the same path a WASM parser would, and the WASM adapter marshals
+/// across wasm3, so no C++ object crosses the sandbox.
 class ParserPlugin {
  public:
   virtual ~ParserPlugin() = default;
 
-  // The Format this plugin emits. A third-party format not in the APPEND-ONLY
-  // Format enum returns Format::Unknown and self-labels via ir::Model::format_name
-  // (a StringId); the enum is NEVER renumbered/extended per plugin. Built-ins
-  // return their real Format.
+  /// The Format this plugin emits. A third-party format absent from the APPEND-ONLY
+  /// Format enum returns Format::Unknown and self-labels via ir::Model::format_name;
+  /// the enum is NEVER renumbered or extended per plugin.
   virtual Format format() const = 0;
+  /// Human-readable parser name for UI and logs.
   virtual std::string_view display_name() const = 0;
 
-  // CONTENT sniff over the WHOLE mapped file (real sniffers need it: EOCD at the
-  // file end, HDF5 probes to offset 8192, SafeTensors u64-len+JSON). NOT a bounded
-  // head buffer. Pure, bounded, no payload read.
+  /// CONTENT sniff over the WHOLE mapped file (EOCD at the file end, HDF5 probes to
+  /// offset 8192, SafeTensors u64-len+JSON) — not a bounded head buffer. Pure,
+  /// bounded, no payload read.
   virtual bool can_parse(const MappedFile& file,
                          const std::string& ext_hint) const = 0;
 
-  // Priority for the content-sniff phase (lower = sniffed earlier). Reproduces
-  // detect_format's fixed order (design Part 4.4). User plugins default BELOW
-  // built-ins so a plugin cannot hijack a known format.
+  /// Lower = sniffed earlier; reproduces detect_format's fixed order. User plugins
+  /// default BELOW built-ins so a plugin cannot hijack a known format.
   virtual int priority() const = 0;
 
-  // Parse whole file -> ir::Model. IDENTICAL signature to every existing parser.
-  // Records offset+len only (inv 3); returns an error Result on malformed input
-  // (inv 5); never throws.
+  /// Whole file -> ir::Model, identical to every existing parser: records offset+len
+  /// only (inv 3), errors on malformed input (inv 5), never throws.
   virtual Result<ir::Model> parse(const MappedFile& file,
                                   ProgressSink& progress) const = 0;
 
+  /// Must equal kParserPluginAbiVersion, else the plugin is refused.
   virtual uint32_t api_version() const = 0;
 };
 

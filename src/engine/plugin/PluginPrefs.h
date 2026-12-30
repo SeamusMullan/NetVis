@@ -20,25 +20,30 @@
 
 namespace netvis::plugin {
 
+/// Which backend a plugin came from; this decides its default enable state.
 enum class PluginKind : uint8_t { Declarative = 0, Wasm = 1 };
 
-// The safe default for a kind absent from the persisted set.
-bool plugin_default_enabled(PluginKind k);   // Declarative => true, Wasm => false
+/// The safe default for a kind absent from the persisted set: true for Declarative
+/// (a bounded expression DSL), false for Wasm (arbitrary sandboxed code, opted into
+/// per plugin).
+bool plugin_default_enabled(PluginKind k);
 
-// A set of explicit per-plugin enable overrides. Absence of a key => the kind's
-// safe default. NEVER prunes entries for plugins not present this session (a plugin
-// removed then re-added keeps its prior choice). std::map => deterministic JSON order.
+/// A set of explicit per-plugin enable overrides, keyed by discovery subdirectory
+/// name (the manifest "name" may be empty or duplicated). A missing key means the
+/// kind's safe default, and entries are never pruned, so a removed-then-restored
+/// plugin keeps its prior choice.
 class PluginEnableSet {
  public:
-  // Effective state: an explicit override if present, else the kind default.
+  /// The explicit override if present, else the kind default.
   bool effective(std::string_view id, PluginKind k) const;
+  /// Record an explicit choice for one plugin.
   void set(std::string id, bool on);
   bool has_explicit(std::string_view id) const;
 
-  // Load per-key booleans from a JSON object; non-bool / non-object entries are
-  // ignored (never throws). Merges into (does NOT clear) the existing set.
+  /// Load per-key booleans from a JSON object, ignoring non-bool and non-object
+  /// entries and never throwing. Merges into, does not clear, the existing set.
   void load_json(const nlohmann::json& o);
-  // Serialize the explicit overrides (deterministic key order).
+  /// The explicit overrides as a JSON object, in deterministic key order.
   nlohmann::json to_json() const;
 
   bool empty() const { return explicit_.empty(); }
