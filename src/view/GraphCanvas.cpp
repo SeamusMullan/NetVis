@@ -419,6 +419,29 @@ int64_t search_pulse_box(ModelSession& session, const LayoutResult& layout,
   return c.box;
 }
 
+// The row above the canvas while a subgraph is open: a Back button and the path from
+// the main graph. Without it the only way out of a subgraph is a key.
+void draw_graph_path(App& app) {
+  ModelSession& s = app.session();
+  const ir::Model* m = s.model();
+  if (m == nullptr || s.graph_stack().empty()) return;
+  const bool back = ImGui::SmallButton("< Back");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back to the parent graph (Backspace)");
+  std::string path;
+  auto append = [&](uint32_t gi) {
+    if (gi >= m->graphs.size()) return;
+    if (!path.empty()) path += "  /  ";
+    const std::string_view name = m->str(m->graphs[gi].name);
+    if (!name.empty()) path += name;
+    else path += gi == 0 ? std::string("main") : "graph " + std::to_string(gi);
+  };
+  for (uint32_t gi : s.graph_stack()) append(gi);
+  append(s.current_graph());
+  ImGui::SameLine();
+  ImGui::TextUnformatted(path.c_str());
+  if (back) app.leave_subgraph();
+}
+
 }  // namespace
 
 // Draw the graph canvas. Called once per frame from App::frame() when a compute
@@ -439,6 +462,7 @@ void draw_graph_canvas(App& app) {
                   ImGuiWindowFlags_NoNav;
   }
   ImGui::Begin("Graph", nullptr, graph_flags);
+  if (!app.canvas_only()) draw_graph_path(app);
   // Single child region: everything below is manual ImDrawList output.
   // NoNav: the canvas has its own keyboard handling (arrows pan, F fits, Home
   // resets), so ImGui's keyboard navigation must not focus its one invisible
@@ -593,6 +617,63 @@ void draw_graph_canvas(App& app) {
   }
 
   const LayoutResult* layout = session.layout();
+
+  // --- Opening view (first layout of a graph, Home key) ----------------------
+  // Only a layout of the CURRENT display list counts: after a dive the session keeps
+  // publishing the parent's layout until the subgraph's own is ready.
+  const bool layout_live = layout != nullptr && !layout->boxes.empty() &&
+                           layout->structure_hash == session.collapse().structure_hash() &&
+                           layout->collapse_hash == session.collapse().collapse_hash();
+  if (layout_live) {
+    const uint64_t gen = session.generation();
+    const uint32_t gi = session.current_graph();
+    if (vs.opened_generation != gen || vs.opened_graph != gi) {
+      if (vs.opened_generation == gen)
+        vs.graph_cams[vs.opened_graph] = cam;
+      else
+        vs.graph_cams.clear();
+      vs.opened_generation = gen;
+      vs.opened_graph = gi;
+      vs.home_valid = false;
+      const auto saved = vs.graph_cams.find(gi);
+      const auto picked = std::find_if(
+          layout->boxes.begin(), layout->boxes.end(), [&](const NodeBox& b) {
+            return vs.selected_display >= 0 &&
+                   b.display_id == static_cast<uint32_t>(vs.selected_display);
+          });
+      if (picked != layout->boxes.end()) {
+        // A search hit in another graph: entering a graph clears the selection, so
+        // one that exists by now was made for this graph. Show it.
+        cam.zoom = 1.0f;
+        cam.pan = ImVec2(
+            canvas_size.x * 0.5f - (picked->pos.x + picked->size.x * 0.5f),
+            canvas_size.y * 0.5f - (picked->pos.y + picked->size.y * 0.5f));
+        vs.animating = false;
+      } else if (saved != vs.graph_cams.end()) {
+        cam = saved->second;
+        vs.animating = false;
+      } else if (!vs.camera_restored) {
+        vs.request_home = true;
+      }
+      vs.camera_restored = false;
+    } else if (vs.home_valid && !vs.animating && cam.pan.x == vs.home_cam.pan.x &&
+               cam.pan.y == vs.home_cam.pan.y && cam.zoom == vs.home_cam.zoom &&
+               (canvas_size.x != vs.home_canvas.x || canvas_size.y != vs.home_canvas.y)) {
+      vs.request_home = true;  // untouched since it was placed: follow the resize
+    }
+    const ir::Model* m = session.model();
+    if (vs.request_home && m != nullptr && gi < m->graphs.size()) {
+      const Vec2 a = opening_anchor(m->graphs[gi], session.collapse(), *layout);
+      set_pose(opening_pose(a.x, a.y, layout->bounds_min.x, layout->bounds_min.y,
+                            layout->bounds_max.x, layout->bounds_max.y, canvas_size.x,
+                            canvas_size.y));
+      vs.animating = false;
+      vs.home_valid = true;
+      vs.home_cam = cam;
+      vs.home_canvas = canvas_size;
+      vs.request_home = false;
+    }
+  }
 
   // --- Fit request (F key) ---------------------------------------------------
   if (vs.request_fit) {

@@ -64,7 +64,7 @@ inline constexpr size_t kScreenshotMaxArgBytes = 4096;
 
 inline constexpr std::string_view kScreenshotUsage =
     "usage: netvis --screenshot <out.png> [--size WxH] [--view <file.netvis-view>]\n"
-    "              [--canvas-only] [--fit] [--theme dark|light] [--timeout <seconds>]\n"
+    "              [--canvas-only] [--fit|--home] [--theme dark|light] [--timeout <seconds>]\n"
     "              [--no-layout-cache] [--] <model>\n"
     "       netvis --screenshot --help\n";
 
@@ -76,6 +76,7 @@ struct ScreenshotOptions {
   uint32_t width = kScreenshotDefaultWidth, height = kScreenshotDefaultHeight;
   bool canvas_only = false;  // only the graph canvas (+ minimap), no chrome
   bool fit = false;          // fit the graph even if the view file stores a camera
+  bool home = false;         // the view a freshly opened model shows, at 100%
   bool dark_theme = true;
   /// Seconds before the capture gives up.
   uint32_t timeout_s = kScreenshotDefaultTimeoutS;

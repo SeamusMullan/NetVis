@@ -268,6 +268,7 @@ netvis --screenshot heat.png --view heatmap.netvis-view --fit model.onnx
 | `--size WxH` | Pixels, 64–8192 per side (default `1600x1000`). |
 | `--view <file>` | Apply a view-state file saved with File → Save View State… |
 | `--fit` | Fit the graph to the canvas even if the view file stores a camera. |
+| `--home` | Show the view a freshly opened model has: 100% zoom at the model inputs. |
 | `--canvas-only` | Capture only the graph canvas: no menus, tabs, panels or status bar. |
 | `--theme dark\|light` | Colour theme (default `dark`). |
 | `--timeout <s>` | Give up after this many seconds of loading (default 120, max 3600). |

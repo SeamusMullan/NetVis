@@ -4,6 +4,11 @@ This file starts at the relicensing; earlier history is in the git tags and GitH
 
 ## Unreleased
 
+- **A model opens where you can read it.** The camera used to start at 0,0, which cut
+  the graph off in the top-left corner. It now opens at 100% on the model inputs, as
+  Netron does, and Home returns there. Restored sessions and view files keep their
+  camera. Backspace, or the new Back button, leaves a subgraph; before, nothing did.
+  `--screenshot --home` captures this view.
 - **Docs: comment policy replaces the generated doc pass.** A doc-comment sweep
   had added 10,359 Doxygen lines to a tree that already documented itself in
   plain `//` prose: 2,403 `@param` lines, a `@brief` on every block, and a second

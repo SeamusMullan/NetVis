@@ -126,6 +126,29 @@ CamPose zoom_to(const CamPose& cam, float anchor_x, float anchor_y, float target
   return out;
 }
 
+namespace {
+
+// One axis of opening_pose, at zoom 1. Mirrors a scroll container: the content is
+// the graph plus a margin on both sides, and a scroll offset never leaves it.
+float opening_pan(float anchor, float lo, float hi, float canvas) {
+  const float start = lo - kOpeningMarginPx;
+  const float size = (hi - lo) + 2.0f * kOpeningMarginPx;
+  if (size <= canvas) return (canvas - size) * 0.5f - start;
+  const float scroll = std::clamp(anchor - start - canvas * 0.5f, 0.0f, size - canvas);
+  return -start - scroll;
+}
+
+}  // namespace
+
+CamPose opening_pose(float anchor_x, float anchor_y, float min_x, float min_y,
+                     float max_x, float max_y, float canvas_w, float canvas_h) {
+  for (float v : {anchor_x, anchor_y, min_x, min_y, max_x, max_y, canvas_w, canvas_h})
+    if (!std::isfinite(v)) return CamPose{};
+  if (max_x < min_x || max_y < min_y) return CamPose{};
+  return CamPose{opening_pan(anchor_x, min_x, max_x, canvas_w),
+                 opening_pan(anchor_y, min_y, max_y, canvas_h), 1.0f};
+}
+
 CamPose zoom_about(const CamPose& cam, float anchor_x, float anchor_y, float factor) {
   if (!std::isfinite(factor) || !(factor > 0.0f)) return cam;
   // The product is formed in double and clamped before narrowing, so a finite

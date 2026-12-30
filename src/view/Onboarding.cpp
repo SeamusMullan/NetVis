@@ -41,7 +41,8 @@ constexpr Binding kFileBindings[] = {
 
 constexpr Binding kNavBindings[] = {
     {"F", "Fit the whole graph to the window"},
-    {"Home", "Reset pan and zoom"},
+    {"Home", "Go to the model inputs at 100%"},
+    {"Backspace", "Leave a subgraph, back to its parent"},
     {"C", "Collapse every repeated block"},
     {"E", "Expand every repeated block"},
     {"Alt+Left", "Back through the nodes you focused"},

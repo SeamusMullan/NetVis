@@ -59,7 +59,7 @@ bool is_value_flag(std::string_view n) {
          n == "--timeout";
 }
 bool is_bool_flag(std::string_view n) {
-  return n == "--canvas-only" || n == "--fit" || n == "--no-layout-cache";
+  return n == "--canvas-only" || n == "--fit" || n == "--home" || n == "--no-layout-cache";
 }
 
 // An unpredictable 32-bit value for temp-file names. Never throws: a missing
@@ -148,7 +148,8 @@ ScreenshotArgs parse_screenshot_args(int argc, char** argv) {
 
   ScreenshotOptions o;
   bool seen_out = false, seen_size = false, seen_view = false, seen_theme = false,
-       seen_timeout = false, seen_canvas = false, seen_fit = false, seen_nocache = false;
+       seen_timeout = false, seen_canvas = false, seen_fit = false, seen_home = false,
+       seen_nocache = false;
   std::vector<std::string> positionals;
   bool only_positionals = false;
 
@@ -227,11 +228,13 @@ ScreenshotArgs parse_screenshot_args(int argc, char** argv) {
       bool* seen = nullptr;
       if (name == "--canvas-only") seen = &seen_canvas;
       else if (name == "--fit") seen = &seen_fit;
+      else if (name == "--home") seen = &seen_home;
       else seen = &seen_nocache;
       if (*seen) return usage_error(n + " given twice");
       *seen = true;
       if (name == "--canvas-only") o.canvas_only = true;
       else if (name == "--fit") o.fit = true;
+      else if (name == "--home") o.home = true;
       else o.use_layout_cache = false;
       continue;
     }
@@ -239,6 +242,7 @@ ScreenshotArgs parse_screenshot_args(int argc, char** argv) {
     return usage_error("unknown argument '" + shown(a) + "' (use -- before a model whose name starts with '-')");
   }
 
+  if (o.fit && o.home) return usage_error("--fit and --home cannot be combined");
   if (!seen_out) return usage_error("--screenshot <out.png> is required");
   if (positionals.empty()) return usage_error("expected a model file");
   if (positionals.size() > 1)

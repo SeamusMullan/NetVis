@@ -34,6 +34,7 @@
 #include <limits>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "engine/CollapseTree.h"
@@ -871,6 +872,66 @@ LayoutResult compute_layout(const ir::Model& model, uint32_t graph_index,
   out.bounds_max = Vec2{maxx, maxy};
   if (progress) progress->set(1.0f, "layout: done");
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// opening_anchor
+// ---------------------------------------------------------------------------
+Vec2 opening_anchor(const ir::Graph& g, const CollapseTree& collapse,
+                    const LayoutResult& layout) {
+  if (layout.boxes.empty()) return Vec2{};
+
+  // Older ONNX files list every weight as a graph input too. Those are not what a
+  // reader calls the input, so a value that is also an initializer does not count.
+  std::unordered_set<uint32_t> weights;
+  weights.reserve(g.initializers.size());
+  for (const ir::TensorRef& t : g.initializers) weights.insert(t.name.id);
+  std::vector<uint8_t> is_input(g.values.size(), 0);
+  for (uint32_t v : g.graph_inputs)
+    if (v < g.values.size() && weights.count(g.values[v].name.id) == 0) is_input[v] = 1;
+
+  auto fed_by_input = [&](uint32_t ni) {
+    if (ni >= g.nodes.size()) return false;
+    // Do not copy the Range and index with its uint32_t fields: MSVC 14.52 /O2 keeps the
+    // copy in one register and uses begin AND count as the index, which crashes.
+    const ir::Range& r = g.nodes[ni].inputs;
+    const size_t end = std::min(size_t{r.begin} + r.count, g.edge_refs.size());
+    for (size_t k = r.begin; k < end; ++k) {
+      const uint32_t v = g.edge_refs[k];
+      if (v < is_input.size() && is_input[v]) return true;
+    }
+    return false;
+  };
+  const std::vector<DisplayNode>& disp = collapse.display_nodes();
+  const std::vector<CollapseGroup>& groups = collapse.groups();
+  std::vector<uint8_t> entry(disp.size(), 0);
+  for (size_t i = 0; i < disp.size(); ++i) {
+    const DisplayNode& d = disp[i];
+    if (!d.is_group) {
+      entry[i] = fed_by_input(d.ir_node) ? 1 : 0;
+    } else if (d.group_index < groups.size()) {
+      const auto& m = groups[d.group_index].member_nodes;
+      entry[i] = std::any_of(m.begin(), m.end(), fed_by_input) ? 1 : 0;
+    }
+  }
+
+  // The mean centre of the topmost entry boxes, or of the topmost boxes when nothing
+  // matches.
+  auto is_entry = [&](const NodeBox& b) {
+    return b.display_id < entry.size() && entry[b.display_id] != 0;
+  };
+  const bool any = std::any_of(layout.boxes.begin(), layout.boxes.end(), is_entry);
+  int32_t top = std::numeric_limits<int32_t>::max();
+  for (const NodeBox& b : layout.boxes)
+    if (!any || is_entry(b)) top = std::min(top, b.layer);
+  double sx = 0.0, sy = 0.0, n = 0.0;
+  for (const NodeBox& b : layout.boxes) {
+    if (b.layer != top || (any && !is_entry(b))) continue;
+    sx += static_cast<double>(b.pos.x) + static_cast<double>(b.size.x) * 0.5;
+    sy += static_cast<double>(b.pos.y) + static_cast<double>(b.size.y) * 0.5;
+    n += 1.0;
+  }
+  return Vec2{static_cast<float>(sx / n), static_cast<float>(sy / n)};
 }
 
 }  // namespace netvis

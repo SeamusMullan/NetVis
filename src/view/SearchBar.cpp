@@ -131,7 +131,7 @@ void resolve_hit(App& app, const SearchEntry& e) {
 
   // Ensure we are viewing the graph the hit lives in (subgraph dives, spec §8.4).
   if (e.graph != session.current_graph() && e.graph < model->graphs.size()) {
-    session.push_graph(e.graph);
+    app.enter_subgraph(e.graph);
   }
 
   int32_t node = node_index_for_hit(*model, e);

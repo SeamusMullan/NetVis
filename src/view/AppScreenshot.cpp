@@ -228,7 +228,9 @@ int App::capture_body(const ScreenshotOptions& opt, const ViewFile* view_file) {
   // is canvas-relative, so a camera saved from a GUI window with docked panels and
   // replayed --canvas-only shows the same world point at the top-left but more area;
   // --fit is the answer when reusing GUI-saved views at another size.
-  const bool fit = opt.fit || view_file == nullptr || !view_file->has_camera();
+  // --home asks for the opening view instead, the one the GUI shows on open.
+  const bool fit =
+      !opt.home && (opt.fit || view_file == nullptr || !view_file->has_camera());
 
   bool idle_after_render = false;
   for (int round = 0; round < kScreenshotMaxSettleRounds; ++round) {
@@ -238,6 +240,7 @@ int App::capture_body(const ScreenshotOptions& opt, const ViewFile* view_file) {
       // Re-fit every frame, on THAT frame's canvas size: the first frames of a
       // docked layout are not yet at their final size.
       if (fit) view().request_fit = true;
+      if (opt.home) view().request_home = true;
       frame();
       ImGui::Render();
       const ImVec4 bg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];

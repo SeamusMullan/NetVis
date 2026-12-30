@@ -32,12 +32,20 @@ ViewFileApplier make_view_file_applier(const ViewFile& f, std::vector<std::strin
   return a;
 }
 
-void apply_view_file_agnostic(const ViewFile& f, ViewState& vs) {
+namespace {
+
+void apply_view_file_camera(const ViewFile& f, ViewState& vs) {
   if (f.pan_x) vs.cam.pan.x = *f.pan_x;
   if (f.pan_y) vs.cam.pan.y = *f.pan_y;
   if (f.zoom) vs.cam.zoom = std::clamp(*f.zoom, kViewFileMinZoom, kViewFileMaxZoom);
   // A fly-to in flight would overwrite the pose every frame.
   if (f.has_camera()) vs.animating = false;
+}
+
+}  // namespace
+
+void apply_view_file_agnostic(const ViewFile& f, ViewState& vs) {
+  apply_view_file_camera(f, vs);
 
   if (f.hide_const_edges) vs.hide_const_edges = *f.hide_const_edges;
   if (f.show_layer_bands) vs.show_layer_bands = *f.show_layer_bands;
@@ -102,6 +110,8 @@ ViewStep step_view_file(ViewFileApplier& a, ViewState& vs, ModelSession& s, bool
         }
         a.phase = Phase::Specific;
         if (g != s.current_graph()) {
+          vs.selected_display = -1;  // an index into the graph being left
+          vs.selected_value = -1;
           s.push_graph(g);
           return ViewStep::Pending;  // the dive queued a layout: wait for it
         }
@@ -112,6 +122,14 @@ ViewStep step_view_file(ViewFileApplier& a, ViewState& vs, ModelSession& s, bool
         // The collapse change (one re-layout) and the selection both run against a
         // quiescent session, so no worker reads the collapse state under us.
         if (!jobs_idle) return ViewStep::Pending;
+        // A dive above may have let the canvas place its own opening camera while
+        // the layout ran. The file's camera wins, and counts as the placement.
+        apply_view_file_camera(a.file, vs);
+        if (a.file.has_camera()) {
+          vs.opened_generation = s.generation();
+          vs.opened_graph = s.current_graph();
+          vs.home_valid = false;
+        }
         const ir::Model* m = s.model();
         uint32_t nodes = 0, values = 0;
         if (m != nullptr && s.current_graph() < m->graphs.size()) {

@@ -320,3 +320,38 @@ TEST_CASE("#18: value_index is deterministic across repeated layout runs") {
     CHECK(a.edges[i].value_index == b.edges[i].value_index);
   }
 }
+
+TEST_CASE("opening_anchor points at the node a model input feeds, not at weights") {
+  // Three nodes in a chain. The input feeds node 0; a weight, which old ONNX files
+  // also list as a graph input, feeds node 2.
+  ir::Model m = make_chain_model();
+  ir::Graph& g = m.graphs[0];
+  ir::ValueInfo w;
+  w.name = m.intern("weight");
+  g.values.push_back(w);
+  const uint32_t wv = static_cast<uint32_t>(g.values.size() - 1);
+  ir::TensorRef t;
+  t.name = w.name;
+  g.initializers.push_back(t);
+  ir::Node n;
+  n.op_type = m.intern("Conv");
+  n.inputs.begin = static_cast<uint32_t>(g.edge_refs.size());
+  n.inputs.count = 2;
+  g.edge_refs.push_back(2);
+  g.edge_refs.push_back(wv);
+  g.nodes.push_back(n);
+  g.graph_inputs.insert(g.graph_inputs.begin(), wv);
+
+  CollapseTree collapse;
+  collapse.build(m, 0);
+  const LayoutResult r = compute_layout(m, 0, collapse, headless_size);
+  REQUIRE(r.boxes.size() == 3);
+  const Vec2 a = opening_anchor(g, collapse, r);
+  CHECK(a.x == doctest::Approx(r.boxes[0].pos.x + 60.0f));
+  CHECK(a.y == doctest::Approx(r.boxes[0].pos.y + 20.0f));
+
+  // With no inputs at all it falls back to the first layer.
+  g.graph_inputs.clear();
+  CHECK(opening_anchor(g, collapse, r).y == doctest::Approx(r.boxes[0].pos.y + 20.0f));
+  CHECK(opening_anchor(g, collapse, LayoutResult{}).x == 0.0f);
+}

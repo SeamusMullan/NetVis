@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "imgui.h"
@@ -330,6 +331,22 @@ struct ViewState {
   bool request_actual_size = false;   // zoom to 100% about the canvas centre
   float request_pan_x = 0.0f;         // screen px, added to cam.pan
   float request_pan_y = 0.0f;
+  bool request_home = false;          // go to the opening view (Home key)
+
+  // --- Opening view ----------------------------------------------------------
+  // Which (generation, graph) the camera was last placed for. The canvas places it
+  // when the live layout is for another one; each subgraph keeps its own camera so
+  // going back lands where the user left.
+  uint64_t opened_generation = UINT64_MAX;
+  uint32_t opened_graph = UINT32_MAX;
+  std::unordered_map<uint32_t, Camera> graph_cams;
+  // A camera restored from the last session, which the first placement must keep.
+  bool camera_restored = false;
+  // The pose the last placement chose and the canvas size it was for. While the
+  // camera still equals it, a resize places the camera again.
+  bool home_valid = false;
+  Camera home_cam;
+  ImVec2 home_canvas;
 };
 
 /// Pre-baked font sizes for LOD text: below a threshold the canvas switches to
@@ -457,6 +474,10 @@ class App {
   // --- v0.8.0 (#59) command palette ------------------------------------------
   /// App-global (not per-tab) open flag for the Ctrl+P command palette.
   bool& command_palette_open() { return command_palette_open_; }
+  /// Open subgraph `graph_index` of the active model, or go back to its parent. Both
+  /// clear the selection, whose display index belongs to the graph being left.
+  void enter_subgraph(uint32_t graph_index);
+  void leave_subgraph();
   /// Set the theme and persist it.
   void set_theme(bool dark) { view().dark_theme = dark; apply_theme(dark); save_prefs(); }
   void open_file_dialog();
