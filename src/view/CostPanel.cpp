@@ -43,6 +43,7 @@ namespace netvis {
 namespace {
 
 using panel_detail::copyable_text;
+using panel_detail::copyable_text_fmt;
 using panel_detail::grouped_count;
 using panel_detail::human_bytes;
 
@@ -1101,6 +1102,67 @@ void draw_cost_section(App& app) {
   }
 
   if (dirty) app.save_prefs();
+}
+
+// Draw the Analyzer panel: everything NetVis computes about the model, as opposed to what
+// the file says, which is the Properties panel.
+void draw_analyzer_panel(App& app) {
+  if (!ImGui::Begin("Analyzer")) {
+    ImGui::End();
+    return;
+  }
+  ModelSession& s = app.session();
+  const ir::Model* model = s.model();
+  if (model == nullptr) {
+    ImGui::TextDisabled("No model loaded.");
+    ImGui::End();
+    return;
+  }
+  const uint32_t gi = s.current_graph();
+  const auto& display = s.collapse().display_nodes();
+  const int32_t sel = app.view().selected_display;
+  if (gi < model->graphs.size() && sel >= 0 && static_cast<size_t>(sel) < display.size() &&
+      display[static_cast<size_t>(sel)].is_leaf()) {
+    const DisplayNode& dn = display[static_cast<size_t>(sel)];
+    // #32: the selected node's receptive field (conv/pool stacks). Cached per (generation,
+    // graph, enrich) since it's a pure O(V+E) pass over shapes — recompute only when
+    // the model/graph/shape-epoch changes, not per selection or per frame.
+    {
+      // Key includes the MODEL POINTER: per-tab JobSystems make (generation, graph,
+      // enrich) collide across tabs (each starts at gen 0), so without the model
+      // identity a second tab's node would be looked up in the first tab's RF table
+      // (the #62 multi-tab collision that #14's cache avoids via its report ptr).
+      static std::vector<NodeReceptiveField> rf_cache;
+      static const ir::Model* rf_model = nullptr;
+      static uint64_t rf_gen = UINT64_MAX;
+      static uint32_t rf_graph = UINT32_MAX;
+      static uint64_t rf_enrich = UINT64_MAX;
+      const uint64_t gen = s.generation();
+      const uint64_t enrich = s.enrich_generation();
+      if (rf_model != model || rf_gen != gen || rf_graph != gi || rf_enrich != enrich) {
+        rf_cache = compute_receptive_fields(*model, gi);
+        rf_model = model;
+        rf_gen = gen;
+        rf_graph = gi;
+        rf_enrich = enrich;
+      }
+      if (dn.ir_node < rf_cache.size() && rf_cache[dn.ir_node].known) {
+        ImGui::TextUnformatted("receptive field: ");
+        // #152: keep the LABEL hoverable too — the tooltip below is the only place
+        // that says what this number means, so halving its hover target is a loss.
+        const bool rf_label_hovered = ImGui::IsItemHovered();
+        ImGui::SameLine(0.0f, 0.0f);
+        copyable_text_fmt("rf", "%llu",
+                          static_cast<unsigned long long>(rf_cache[dn.ir_node].rf));
+        if (rf_label_hovered || ImGui::IsItemHovered())
+          ImGui::SetTooltip(
+              "Receptive field along the first spatial axis: input pixels that "
+              "influence one output pixel (conv/pool stack, shape-derived).");
+      }
+    }
+  }
+  draw_cost_section(app);
+  ImGui::End();
 }
 
 void draw_cost_table(App& app) {

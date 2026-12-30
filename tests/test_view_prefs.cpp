@@ -672,3 +672,31 @@ TEST_CASE("ViewPrefs: stamp_wheel_mode leaves an unusable file alone") {
     CHECK(after == text);
   }
 }
+
+TEST_CASE("ViewPrefs: the node-view notice fires once, and not on a fresh install") {
+  PrefsFileBackup backup;  // starts with no prefs file
+  auto launch = [](bool prior) {
+    ViewPrefsLoadInfo info;
+    (void)load_view_prefs(ViewPrefs{}, &info);
+    const WheelDefaultAction act = node_view_action(info, prior && !info.file_present);
+    if (act != WheelDefaultAction::None) CHECK(stamp_node_view());
+    return act;
+  };
+  CHECK(launch(false) == WheelDefaultAction::Stamp);
+  CHECK(launch(true) == WheelDefaultAction::None);
+
+  // A user of the release before: the file has a wheel mode but no node view. The two
+  // notices are independent, and the stamp keeps what is there.
+  std::remove(view_prefs_file_path().c_str());
+  REQUIRE(stamp_wheel_mode(WheelMode::Zoom));
+  CHECK(launch(false) == WheelDefaultAction::Notify);
+  CHECK(launch(false) == WheelDefaultAction::None);
+  const nlohmann::json j = read_prefs_json();
+  CHECK(j.size() == 2);
+  CHECK(j.value("wheel_mode", "") == "zoom");
+
+  // Saving any preference counts too.
+  std::remove(view_prefs_file_path().c_str());
+  save_view_prefs(ViewPrefs{});
+  CHECK(launch(false) == WheelDefaultAction::None);
+}

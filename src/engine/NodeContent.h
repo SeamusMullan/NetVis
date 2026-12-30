@@ -91,6 +91,9 @@ class NodeContentBuilder {
 /// slot 1); empty when unknown. Files store inputs by position, not by name.
 std::string_view op_input_name(std::string_view op_type, uint32_t slot);
 
+/// The same for a node of `model`; also empty when the file's format has its own order.
+std::string_view input_slot_name(const ir::Model& model, const ir::Node& n, uint32_t slot);
+
 /// "64×3×7×7"; "?" for a dynamic dimension and "scalar" for no dimensions.
 std::string dims_string(const SmallVec<int64_t, 6>& shape);
 
