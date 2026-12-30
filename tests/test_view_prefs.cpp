@@ -70,6 +70,9 @@ ViewPrefs all_non_default() {
   p.show_minimap = false;
   p.show_layer_bands = true;
   p.edge_tooltips = false;
+  p.node_weights = false;
+  p.node_attributes = true;
+  p.node_names = true;
   p.cost_heatmap = true;
   p.heatmap_log_scale = false;
   p.heatmap_metric = HeatmapMetric::ArithIntensity;
@@ -98,6 +101,9 @@ TEST_CASE("ViewPrefs: save then load round-trips every persisted preference") {
   CHECK(out.show_minimap == false);
   CHECK(out.show_layer_bands == true);
   CHECK(out.edge_tooltips == false);
+  CHECK(out.node_weights == false);
+  CHECK(out.node_attributes == true);
+  CHECK(out.node_names == true);
   CHECK(out.cost_heatmap == true);
   CHECK(out.heatmap_log_scale == false);
   CHECK(out.heatmap_metric == HeatmapMetric::ArithIntensity);

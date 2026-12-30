@@ -33,6 +33,7 @@ fly-to animation.
 | F | Fit the whole graph |
 | Home | Go to the opening view: 100% zoom at the model inputs |
 | Backspace | Leave a subgraph, back to its parent |
+| Ctrl+D, Ctrl+I, Ctrl+U (Cmd on macOS) | Show or hide attributes, weights, names in nodes |
 | Esc | Close the search overlay, command palette and utility windows |
 
 Arrow keys and Shift+Up/Down stand aside while the search overlay or the command palette
@@ -85,6 +86,7 @@ The Netron column is read from the source of `lutzroeder/netron@df0d2df` (`sourc
 | Zoom limits | 0.15 (or fit) to 1.4 | 0.02 to 4.0 |
 | Opening view | 100% at the model inputs | Same; Home returns to it |
 | Leave a subgraph | Backspace | Backspace, or the Back button above the canvas |
+| Attributes, weights, names in nodes | Ctrl/Cmd+D, I, U | Ctrl/Cmd+D, I, U |
 | Toggle wheel mode | Cmd/Ctrl+M | View menu, Preferences, command palette |
 
 Deliberate differences:

@@ -122,7 +122,14 @@ class ModelSession {
 
   /// Installed by the view so layout can measure label extents; until then a
   /// headless heuristic is used.
-  void set_size_fn(SizeFn fn) { size_fn_ = std::move(fn); }
+  /// The factory runs on the layout worker, once per layout job, and must not touch
+  /// view state.
+  void set_size_fn_factory(SizeFnFactory f) { size_fn_factory_ = std::move(f); }
+
+  /// What node boxes show. A change re-lays out the current graph, because the boxes
+  /// change size; setting the same options again does nothing.
+  void set_content_options(NodeContentOptions o);
+  NodeContentOptions content_options() const { return content_options_; }
 
   /// Bumped on every open; in-flight jobs compare it before publishing.
   uint64_t generation() const { return generation_; }
@@ -140,6 +147,8 @@ class ModelSession {
 
  private:
   JobSystem& jobs_;  // the pipeline runs here
+
+  bool superseded(const LayoutResult& l) const;  // no longer what the view asks for
 
   // --- Owned model state (main thread; mutated only via completions) ---------
   // shared_ptr, not a bare MappedFile: parse/search/shape jobs read the mapping
@@ -165,7 +174,8 @@ class ModelSession {
   uint32_t current_graph_ = 0;
   std::vector<uint32_t> graph_stack_;
 
-  SizeFn size_fn_;                   // label measurement, installed by the view
+  SizeFnFactory size_fn_factory_;    // label measurement, installed by the view
+  NodeContentOptions content_options_;
   uint64_t generation_ = 0;          // bumped on every open; invalidates jobs
   uint64_t enrich_generation_ = 0;   // see enrich_generation()
   bool use_layout_cache_ = true;     // see set_layout_cache_enabled()

@@ -53,6 +53,8 @@ struct LayoutResult {
   Vec2 bounds_max;
   uint64_t structure_hash = 0;  // the cache key this layout was computed for
   uint64_t collapse_hash = 0;
+  /// NodeContentOptions::bits() the boxes were measured for; also part of the key.
+  uint32_t style = 0;
   bool from_cache = false;
   /// Set when compute_layout bailed out early because the ProgressSink was
   /// cancelled. A cancelled result has no usable boxes or edges and must NOT be

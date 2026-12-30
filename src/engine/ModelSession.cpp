@@ -238,14 +238,15 @@ void ModelSession::request_layout() {
   const uint64_t structure_hash = collapse_.structure_hash();
   const uint64_t collapse_hash = collapse_.collapse_hash();
   const bool use_cache = use_layout_cache_;  // snapshot on the main thread (#170)
+  const NodeContentOptions content = content_options_;  // likewise
 
-  jobs_.submit([this, gen, structure_hash, collapse_hash, use_cache] {
+  jobs_.submit([this, gen, structure_hash, collapse_hash, use_cache, content] {
     // First try the persistent layout cache keyed by (structure, collapse).
     // Weights never enter the key, so a re-export with identical topology hits.
     // #170: `--screenshot --no-layout-cache` skips both the load and the store, so
     // a before/after image of a layout change cannot be served a stale .nvl.
     Result<LayoutResult> cached = use_cache
-        ? load_cached_layout(structure_hash, collapse_hash)
+        ? load_cached_layout(structure_hash, collapse_hash, content.bits())
         : Result<LayoutResult>(err("layout cache disabled"));
     if (cached) {
       auto layout = std::make_shared<LayoutResult>(cached.take());
@@ -259,6 +260,7 @@ void ModelSession::request_layout() {
           error_ = "layout cancelled";
           return;
         }
+        if (superseded(*layout)) return;
         layout_ = std::make_unique<LayoutResult>(std::move(*layout));
         stage_ = shapes_pending_ ? LoadStage::Enriching : LoadStage::Ready;
       });
@@ -267,8 +269,13 @@ void ModelSession::request_layout() {
 
     // Cache miss: compute the layout on this worker.
     auto t_layout = std::chrono::steady_clock::now();
+    LayoutParams params;
+    params.style = content.bits();
+    const SizeFn size_fn =
+        size_fn_factory_ ? size_fn_factory_(*model_, current_graph_, collapse_, content)
+                         : SizeFn{};
     LayoutResult result =
-        compute_layout(*model_, current_graph_, collapse_, size_fn_, {}, &progress_);
+        compute_layout(*model_, current_graph_, collapse_, size_fn, params, &progress_);
     double layout_ms = ms_since(t_layout);
 
     // Best-effort persist; a write failure is non-fatal (spec §7.2.7). Skip when
@@ -295,12 +302,22 @@ void ModelSession::request_layout() {
         }
         return;
       }
+      if (superseded(*layout)) return;
       timings_.layout_ms = layout_ms;
       layout_ = std::make_unique<LayoutResult>(std::move(*layout));
       // Ready unless ONNX shape inference is still pending (see shapes_pending_).
       stage_ = shapes_pending_ ? LoadStage::Enriching : LoadStage::Ready;
     });
   });
+}
+
+bool ModelSession::superseded(const LayoutResult& l) const {
+  // Two requests can be in flight at once (toggle attributes twice, quickly) and may
+  // finish in either order. Only the one that matches the current view is published;
+  // the other's replacement is already queued.
+  return l.structure_hash != collapse_.structure_hash() ||
+         l.collapse_hash != collapse_.collapse_hash() ||
+         l.style != content_options_.bits();
 }
 
 void ModelSession::update() {
@@ -324,6 +341,14 @@ void ModelSession::relayout_if_changed(bool display_changed) {
   if (!display_changed) return;
   stage_ = (stage_ == LoadStage::Ready) ? LoadStage::Laying : stage_;
   request_layout();
+}
+
+void ModelSession::set_content_options(NodeContentOptions o) {
+  if (o == content_options_) return;
+  content_options_ = o;
+  // Before the first layout request there is nothing to redo: the pipeline reads the
+  // options when it gets there.
+  if (has_graph() && (layout_ || stage_ == LoadStage::Laying)) relayout_if_changed(true);
 }
 
 void ModelSession::toggle_group(uint32_t group_index) {

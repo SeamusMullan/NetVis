@@ -56,6 +56,9 @@ struct ViewPrefs {
   bool show_minimap = true;
   bool show_layer_bands = false;
   bool edge_tooltips = true;
+  bool node_weights = true;
+  bool node_attributes = false;
+  bool node_names = false;
   bool cost_heatmap = false;
   bool heatmap_log_scale = true;
   HeatmapMetric heatmap_metric = HeatmapMetric::Flops;

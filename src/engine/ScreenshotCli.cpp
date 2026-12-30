@@ -56,7 +56,7 @@ bool parse_digits(std::string_view s, size_t max_digits, uint32_t& v) {
 
 bool is_value_flag(std::string_view n) {
   return n == "--screenshot" || n == "--size" || n == "--view" || n == "--theme" ||
-         n == "--timeout";
+         n == "--timeout" || n == "--show";
 }
 bool is_bool_flag(std::string_view n) {
   return n == "--canvas-only" || n == "--fit" || n == "--home" || n == "--no-layout-cache";
@@ -149,7 +149,7 @@ ScreenshotArgs parse_screenshot_args(int argc, char** argv) {
   ScreenshotOptions o;
   bool seen_out = false, seen_size = false, seen_view = false, seen_theme = false,
        seen_timeout = false, seen_canvas = false, seen_fit = false, seen_home = false,
-       seen_nocache = false;
+       seen_nocache = false, seen_show = false;
   std::vector<std::string> positionals;
   bool only_positionals = false;
 
@@ -181,6 +181,7 @@ ScreenshotArgs parse_screenshot_args(int argc, char** argv) {
       else if (name == "--size") seen = &seen_size;
       else if (name == "--view") seen = &seen_view;
       else if (name == "--theme") seen = &seen_theme;
+      else if (name == "--show") seen = &seen_show;
       else seen = &seen_timeout;
       if (*seen) return usage_error(n + " given twice");
       *seen = true;
@@ -208,6 +209,23 @@ ScreenshotArgs parse_screenshot_args(int argc, char** argv) {
                              std::to_string(kScreenshotMaxSide) + ", got '" + shown(value) + "'");
       } else if (name == "--view") {
         o.view_path = std::string(value);
+      } else if (name == "--show") {
+        // The whole list, not a change to the defaults, so a command line says
+        // exactly what the picture has.
+        o.node_content = NodeContentOptions{false, false, false};
+        std::string_view rest = value;
+        while (value != "none") {
+          const size_t comma = rest.find(',');
+          const std::string_view item = rest.substr(0, comma);
+          if (item == "weights") o.node_content.weights = true;
+          else if (item == "attributes") o.node_content.attributes = true;
+          else if (item == "names") o.node_content.names = true;
+          else
+            return usage_error("--show takes 'none' or a list of weights,attributes,names, got '" +
+                               shown(value) + "'");
+          if (comma == std::string_view::npos) break;
+          rest.remove_prefix(comma + 1);
+        }
       } else if (name == "--theme") {
         if (value == "dark") o.dark_theme = true;
         else if (value == "light") o.dark_theme = false;

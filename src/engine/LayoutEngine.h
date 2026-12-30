@@ -14,6 +14,7 @@
 #include "core/JobSystem.h"
 #include "engine/CollapseTree.h"
 #include "engine/Layout.h"
+#include "engine/NodeContent.h"
 #include "ir/IR.h"
 
 namespace netvis {
@@ -22,11 +23,16 @@ namespace netvis {
 /// a headless default sized from the label.
 using SizeFn = std::function<Vec2(const DisplayNode&)>;
 
+/// Makes the SizeFn for one layout job, so per-graph lookups are built once.
+using SizeFnFactory = std::function<SizeFn(const ir::Model&, uint32_t graph_index,
+                                           const CollapseTree&, NodeContentOptions)>;
+
 /// Tuning knobs for the layered pass.
 struct LayoutParams {
   float rank_sep = 60.0f;   // vertical gap between layers (Netron-like flow)
   float node_sep = 30.0f;   // horizontal gap between nodes in a layer
   int barycenter_sweeps = 4;// down + up sweeps budget (spec §7.2.3)
+  uint32_t style = 0;       // copied to LayoutResult::style; the sizes come from SizeFn
 };
 
 /// True when `n` is a constant/initializer source: it consumes nothing, or its op

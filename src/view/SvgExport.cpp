@@ -8,14 +8,18 @@
 // per-category header color the canvas draws (App::category_color) so the vector
 // matches the on-screen palette. Pure over published engine state (layout +
 // collapse + model); no ImGui, no payload reads.
+#include <algorithm>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 #include "engine/LayoutEngine.h"
+#include "engine/NodeContent.h"
 #include "engine/OpCategory.h"
 #include "engine/plugin/Registry.h"
 #include "ir/IR.h"
 #include "view/App.h"
+#include "view/TextContrast.h"
 
 namespace netvis {
 
@@ -98,6 +102,9 @@ void App::export_view_svg(const std::string& path) {
   const char* body_fill = dark ? "#22262c" : "#f4f6f9";
   const char* border = dark ? "#14161a" : "#788090";
   const char* text_col = dark ? "#ebeef2" : "#181c24";
+  const char* muted_col = dark ? "#96a0af" : "#5a6478";
+  const NodeContentBuilder content(*model, gi, s.collapse(),
+                                   NodeContentOptions::from_bits(layout->style));
   for (const NodeBox& b : layout->boxes) {
     // Resolve the op category + label for this display node.
     OpCategory cat = OpCategory::Other;
@@ -136,7 +143,7 @@ void App::export_view_svg(const std::string& path) {
       dash = " stroke-dasharray=\"2 3\"";
     else if (st.pattern == CategoryPattern::Dashed)
       dash = " stroke-dasharray=\"6 4\"";
-    const float hdr_h = b.size.y < 40.0f ? b.size.y * 0.4f : 16.0f;
+    const float hdr_h = std::min(kNodeHeaderH, b.size.y);
 
     // Body.
     std::snprintf(buf, sizeof(buf),
@@ -158,14 +165,40 @@ void App::export_view_svg(const std::string& path) {
                   "rx=\"4\" fill=\"%s\"/>\n",
                   b.pos.x, b.pos.y, b.size.x, hdr_h, header.c_str());
     svg += buf;
-    // Op label (clipped visually by the box in a viewer; kept short here).
-    std::snprintf(buf, sizeof(buf),
-                  "<text x=\"%.1f\" y=\"%.1f\" font-family=\"sans-serif\" "
-                  "font-size=\"11\" fill=\"%s\">",
-                  b.pos.x + 5.0f, b.pos.y + hdr_h + 12.0f, text_col);
-    svg += buf;
-    svg += xml_escape(label);
-    svg += "</text>\n";
+    // Op type in the header, in the colour the canvas would pick for that fill, then
+    // the same lines the canvas draws below it.
+    const NodeContent c = content.build(b.display_id < disp.size() ? disp[b.display_id]
+                                                                   : DisplayNode{});
+    auto text = [&](float x, float y, float px, const char* col, const std::string& t,
+                    const std::string& after, const char* after_col) {
+      std::snprintf(buf, sizeof(buf),
+                    "<text x=\"%.1f\" y=\"%.1f\" font-family=\"system-ui, Segoe UI, DejaVu Sans, sans-serif\" "
+                    "font-size=\"%.0f\" fill=\"%s\">",
+                    x, y, px, col);
+      svg += buf;
+      svg += xml_escape(t);
+      if (!after.empty()) {
+        std::snprintf(buf, sizeof(buf), "%s<tspan fill=\"%s\">", t.empty() ? "" : " ", after_col);
+        svg += buf;
+        svg += xml_escape(after);
+        svg += "</tspan>";
+      }
+      svg += "</text>\n";
+    };
+    const std::string title_col = hex_color(readable_label_color(st.color, st.color));
+    text(b.pos.x + kNodePadX, b.pos.y + kNodeHeaderH * 0.5f + 5.0f, kNodeTitlePx - 2.0f,
+         title_col.c_str(), c.title, {}, muted_col);
+    // The box was measured with the app's font; a viewer may fall back to a wider one.
+    constexpr float kSvgRowPx = kNodeRowPx - 2.0f;
+    float y = b.pos.y + kNodeHeaderH + kNodeBodyPadY + kNodeRowPx;
+    if (!c.subtitle.empty()) {
+      text(b.pos.x + kNodePadX, y, kSvgRowPx, muted_col, c.subtitle, {}, muted_col);
+      y += kNodeRowH;
+    }
+    for (const NodeRow& r : c.rows) {
+      text(b.pos.x + kNodePadX, y, kSvgRowPx, text_col, r.name, r.value, muted_col);
+      y += kNodeRowH;
+    }
   }
 
   svg += "</svg>\n";

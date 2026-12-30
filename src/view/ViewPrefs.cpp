@@ -93,6 +93,9 @@ void save_view_prefs(const ViewPrefs& p) {
   j["plugins"] = p.plugins.to_json();
   j["edge_routing"] = p.edge_routing;  // #22 (v0.9.0)
   j["wheel_mode"] = wheel_mode_name(p.wheel_mode);  // #158
+  j["node_weights"] = p.node_weights;
+  j["node_attributes"] = p.node_attributes;
+  j["node_names"] = p.node_names;
   // v0.9.4: the settings a user sets once and expects to survive a restart. The
   // WINDOW toggles (show_preferences/show_shortcuts/show_about) are deliberately
   // NOT here — a settings window that reopens itself every launch is a nuisance,
@@ -207,6 +210,9 @@ ViewPrefs load_view_prefs(const ViewPrefs& base, ViewPrefsLoadInfo* info) {
     read_bool(j, "show_minimap", p.show_minimap);
     read_bool(j, "show_layer_bands", p.show_layer_bands);  // #20
     read_bool(j, "edge_tooltips", p.edge_tooltips);        // #18
+    read_bool(j, "node_weights", p.node_weights);
+    read_bool(j, "node_attributes", p.node_attributes);
+    read_bool(j, "node_names", p.node_names);
     read_bool(j, "cost_heatmap", p.cost_heatmap);
     read_bool(j, "heatmap_log_scale", p.heatmap_log_scale);
     read_bool(j, "accessible_palette", p.accessible_palette);  // #104

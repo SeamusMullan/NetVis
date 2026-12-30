@@ -191,6 +191,24 @@ TEST_CASE("parse_screenshot_args: --timeout is 1..3600 whole seconds") {
   }
 }
 
+TEST_CASE("parse_screenshot_args: --show replaces the default node content") {
+  auto bits = [](const char* list) {
+    const ScreenshotArgs r = parse({"--screenshot", "o.png", "--show", list, "m"});
+    CHECK(r.status == ScreenshotExit::Ok);
+    return r.options.node_content.bits();
+  };
+  CHECK(parse({"--screenshot", "o.png", "m"}).options.node_content == NodeContentOptions{});
+  CHECK(bits("none") == 0);
+  CHECK(bits("attributes") == 2);
+  CHECK(bits("names,weights,attributes") == 7);
+  for (const char* bad : {"weight", "weights,", ",names", "none,names", "Weights"}) {
+    INFO("show: '" << bad << "'");
+    const ScreenshotArgs r = parse({"--screenshot", "o.png", "--show", bad, "m"});
+    CHECK(r.status == ScreenshotExit::Usage);
+    CHECK(has(r.error, "--show"));
+  }
+}
+
 TEST_CASE("parse_screenshot_args: --theme is exactly dark or light") {
   CHECK(parse({"--screenshot", "o.png", "--theme", "dark", "m"}).options.dark_theme);
   CHECK_FALSE(parse({"--screenshot", "o.png", "--theme", "light", "m"}).options.dark_theme);

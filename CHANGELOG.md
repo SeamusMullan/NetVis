@@ -9,6 +9,13 @@ This file starts at the relicensing; earlier history is in the git tags and GitH
   Netron does, and Home returns there. Restored sessions and view files keep their
   camera. Backspace, or the new Back button, leaves a subgraph; before, nothing did.
   `--screenshot --home` captures this view.
+- **Node boxes say what the node holds.** Each box now lists its weights with their
+  shapes (`W 64×3×7×7`), as Netron does, and shrinks to the op type when there are
+  none. Attributes and node names are optional: View menu, Preferences, or Ctrl+D,
+  Ctrl+I and Ctrl+U (Cmd on macOS) for attributes, weights and names. The names were
+  shown before and are now off by default. The layout measures the real text, the SVG
+  export writes the same lines, and `--screenshot --show` picks them for a capture.
+- **Light theme:** the tabs of an unfocused panel had dark text on dark blue.
 - **Docs: comment policy replaces the generated doc pass.** A doc-comment sweep
   had added 10,359 Doxygen lines to a tree that already documented itself in
   plain `//` prose: 2,403 `@param` lines, a `@brief` on every block, and a second

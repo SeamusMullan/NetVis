@@ -26,6 +26,8 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/NodeContent.h"
+
 namespace netvis {
 
 /// Process exit codes, one class per failure so scripts can branch on the
@@ -65,6 +67,7 @@ inline constexpr size_t kScreenshotMaxArgBytes = 4096;
 inline constexpr std::string_view kScreenshotUsage =
     "usage: netvis --screenshot <out.png> [--size WxH] [--view <file.netvis-view>]\n"
     "              [--canvas-only] [--fit|--home] [--theme dark|light] [--timeout <seconds>]\n"
+    "              [--show none|weights,attributes,names]\n"
     "              [--no-layout-cache] [--] <model>\n"
     "       netvis --screenshot --help\n";
 
@@ -77,6 +80,7 @@ struct ScreenshotOptions {
   bool canvas_only = false;  // only the graph canvas (+ minimap), no chrome
   bool fit = false;          // fit the graph even if the view file stores a camera
   bool home = false;         // the view a freshly opened model shows, at 100%
+  NodeContentOptions node_content;  // what node boxes show
   bool dark_theme = true;
   /// Seconds before the capture gives up.
   uint32_t timeout_s = kScreenshotDefaultTimeoutS;

@@ -153,6 +153,7 @@ LayoutResult compute_layout(const ir::Model& model, uint32_t graph_index,
   LayoutResult out;
   out.structure_hash = collapse.structure_hash();
   out.collapse_hash = collapse.collapse_hash();
+  out.style = params.style;
 
   // #61: cooperative cancellation. The main thread flips the ProgressSink's
   // cancel flag; we poll it ONLY at the coarse `progress->set(...)` checkpoints

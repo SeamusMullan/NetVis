@@ -130,6 +130,13 @@ void draw_preferences_panel(App& app) {
   if (ImGui::Checkbox("Layer bands (depth ruler)", &vs.show_layer_bands))
     dirty = true;
   if (ImGui::Checkbox("Edge shape tooltips", &vs.edge_tooltips)) dirty = true;
+  bool resized = ImGui::Checkbox("Show weights in nodes", &vs.node_weights);
+  resized |= ImGui::Checkbox("Show attributes in nodes", &vs.node_attributes);
+  resized |= ImGui::Checkbox("Show node names", &vs.node_names);
+  if (resized) {
+    app.hold_view_for_relayout();
+    dirty = true;
+  }
   // Combo over the frozen int encoding (0=Bezier, 1=Orthogonal, 2=Straight).
   // Combo cannot select outside its item list, so the persisted value stays in
   // the range load_prefs validates.
@@ -156,6 +163,10 @@ void draw_preferences_panel(App& app) {
     vs.show_minimap = def.show_minimap;
     vs.show_layer_bands = def.show_layer_bands;
     vs.edge_tooltips = def.edge_tooltips;
+    vs.node_weights = def.node_weights;
+    vs.node_attributes = def.node_attributes;
+    vs.node_names = def.node_names;
+    app.hold_view_for_relayout();
     vs.edge_routing = def.edge_routing;
     vs.wheel_mode = def.wheel_mode;  // #158
     dirty = true;
