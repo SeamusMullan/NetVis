@@ -341,12 +341,9 @@ void draw_cost_section(App& app) {
   // Cost report may be null until ensure_cost() is called once (from App::frame).
   const CostReport* report = vs.cost.get();
   if (!report) {
-    ImGui::SeparatorText("Cost / Analyzer");
     ImGui::TextDisabled("Cost report pending...");
     return;
   }
-
-  ImGui::SeparatorText("Cost / Analyzer");
 
   const int32_t sel = vs.selected_display;
   const CollapseTree& collapse = s.collapse();
@@ -443,7 +440,7 @@ void draw_cost_section(App& app) {
   }
 
   // --- Model totals (always shown at bottom) ----------------------------------
-  ImGui::SeparatorText("Model totals");
+  panel_detail::heading("Model totals");
   if (report->from_graph) {
     if (report->nodes_flops_known > 0) {
       kv_u64("total FLOPs", report->total_flops);
@@ -640,7 +637,7 @@ void draw_cost_section(App& app) {
     }
     const std::vector<uint64_t>& curve = act_curve_cache;
     if (!curve.empty()) {
-      ImGui::SeparatorText("Activation memory timeline");
+      panel_detail::heading("Activation memory timeline");
 
       // True peak + its node index from the FULL curve (before any downsample).
       uint64_t peak_bytes = 0;
@@ -710,7 +707,7 @@ void draw_cost_section(App& app) {
 
   // --- Efficiency / roofline (approximate) ------------------------------------
   if (report->from_graph && report->nodes_flops_known > 0) {
-    ImGui::SeparatorText("Efficiency (approximate)");
+    panel_detail::heading("Efficiency (approximate)");
     ImGui::TextUnformatted("Arithmetic intensity: ");
     const bool ai_label_hovered = ImGui::IsItemHovered();
     ImGui::SameLine(0.0f, 0.0f);
@@ -881,7 +878,7 @@ void draw_cost_section(App& app) {
     }
     const std::vector<CategoryCost>& cats = cat_cache;
     if (!cats.empty()) {
-      ImGui::SeparatorText("Cost by op category");
+      panel_detail::heading("Cost by op category");
       const ImGuiTableFlags cflags = ImGuiTableFlags_Borders |
                                      ImGuiTableFlags_RowBg |
                                      ImGuiTableFlags_SizingStretchProp;
@@ -931,7 +928,7 @@ void draw_cost_section(App& app) {
 
   // --- Quant-coverage table ---------------------------------------------------
   if (!report->dtype_usage.empty()) {
-    ImGui::SeparatorText("Quantization profile");
+    panel_detail::heading("Quantization profile");
     const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_SizingStretchProp;
     if (ImGui::BeginTable("quant", 4, flags)) {

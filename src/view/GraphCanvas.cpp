@@ -14,7 +14,9 @@
 // candidates, and the per-frame label allocations are gone with it.
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "engine/LayoutEngine.h"
+#include "engine/TextMetrics.h"
 #include "view/App.h"
+#include "view/CanvasTheme.h"
 #include "view/CategoryCue.h"  // #104: draws the non-colour category cue
 #include "view/CostPanel.h"
 
@@ -327,6 +329,21 @@ void fill_label(const App& app, uint32_t display_id, NodeLabel& out) {
   if (out.primary.empty()) out.primary = "node";
 }
 
+// A cubic curve, or a line when it is one. ImGui's own step count leaves visible corners on
+// a high-density screen; this one follows the length, so far-out graphs stay cheap.
+void add_edge_curve(ImDrawList* dl, ImVec2 a, ImVec2 b, ImVec2 c, ImVec2 d, ImU32 col, float th) {
+  const float dx = d.x - a.x, dy = d.y - a.y;
+  const float len = std::sqrt(dx * dx + dy * dy);
+  const float off_b = std::fabs((b.x - a.x) * dy - (b.y - a.y) * dx);
+  const float off_c = std::fabs((c.x - a.x) * dy - (c.y - a.y) * dx);
+  if (off_b + off_c <= 0.25f * len) {  // both control points within a quarter pixel
+    dl->AddLine(a, d, col, th);
+    return;
+  }
+  const int steps = static_cast<int>(std::clamp(1.6f * std::sqrt(len), 4.0f, 48.0f));
+  dl->AddBezierCubic(a, b, c, d, col, th, steps);
+}
+
 // A filled arrowhead with its tip at `tip`, pointing along `dir`.
 void add_arrowhead(ImDrawList* dl, ImVec2 tip, ImVec2 dir, float len, ImU32 col) {
   const float d = std::sqrt(dir.x * dir.x + dir.y * dir.y);
@@ -485,6 +502,8 @@ void draw_graph_path(App& app) {
   ModelSession& s = app.session();
   const ir::Model* m = s.model();
   if (m == nullptr || s.graph_stack().empty()) return;
+  const ImGuiStyle& style = ImGui::GetStyle();
+  ImGui::SetCursorPos(ImGui::GetCursorPos() + style.FramePadding);
   const bool back = ImGui::SmallButton("< Back");
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back to the parent graph (Backspace)");
   std::string path;
@@ -499,6 +518,7 @@ void draw_graph_path(App& app) {
   append(s.current_graph());
   ImGui::SameLine();
   ImGui::TextUnformatted(path.c_str());
+  ImGui::Dummy(ImVec2(0.0f, style.FramePadding.y - style.ItemSpacing.y));
   if (back) app.leave_subgraph();
 }
 
@@ -521,7 +541,13 @@ void draw_graph_canvas(App& app) {
                   ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus |
                   ImGuiWindowFlags_NoNav;
   }
-  ImGui::Begin("Graph", nullptr, graph_flags);
+  // The graph runs to the edges of its panel, on its own background.
+  const CanvasTheme& theme = canvas_theme(vs.dark_theme);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, theme.canvas);
+  panel_detail::begin_main_view("Graph", graph_flags);
+  ImGui::PopStyleColor();
+  ImGui::PopStyleVar();
   if (!app.canvas_only()) draw_graph_path(app);
   // Single child region: everything below is manual ImDrawList output.
   // NoNav: the canvas has its own keyboard handling (arrows pan, F fits, Home
@@ -808,36 +834,25 @@ void draw_graph_canvas(App& app) {
   const float pulse =
       0.5f + 0.5f * static_cast<float>(std::sin(now * 4.0));
 
-  const ImU32 col_edge = dark ? IM_COL32(150, 160, 175, 160)
-                              : IM_COL32(90, 100, 120, 170);
-  const ImU32 col_edge_hi = IM_COL32(120, 200, 255, 255);
-  const ImU32 col_accent = IM_COL32(90, 170, 255, 255);
+  const ImU32 col_edge = theme.edge;
+  const ImU32 col_edge_hi = theme.accent;
+  const ImU32 col_accent = theme.accent;
   // #150: there is deliberately NO theme-wide `col_text` any more. The node's
   // op_type is drawn on the category-coloured header strip, so a single
   // near-white/near-black pair was wrong for one end of the palette in each theme
   // (white on Okabe-Ito Yellow is 1.4:1). That label colour is now derived
   // per-node from the fill it lands on — see readable_label_color() below.
-  // col_text_muted survives because the SECOND line is drawn on the node BODY,
-  // which is a fixed theme colour: it measures 6.9:1 on dark and 5.5:1 on light,
-  // and still 6.9:1 / 5.4:1 once nav-dimming composites the body over the canvas.
-  const ImU32 col_text_muted = dark ? IM_COL32(160, 168, 180, 255)
-                                    : IM_COL32(90, 100, 116, 255);
-  // Row names on the node body. Never use it on the header: see #150 above.
-  const ImU32 col_row_name = dark ? IM_COL32(225, 230, 238, 255)
-                                  : IM_COL32(34, 38, 48, 255);
-  const ImU32 col_border = dark ? IM_COL32(20, 22, 26, 220)
-                               : IM_COL32(120, 128, 140, 220);
+  // The rows are drawn on the node BODY, a fixed colour of the theme, so their colours
+  // are fixed too; tests/test_text_contrast.cpp checks each against that body.
+  const ImU32 col_text_muted = theme.text_muted;
+  const ImU32 col_row_name = theme.text;  // never on the header: see above
+  const ImU32 col_border = theme.border;
 
   // #150: what a nav-dimmed node actually shows through to. Dimming multiplies
   // the header AND body alpha by kDimAlpha, so the effective fill under a label
   // is the canvas background, not the palette colour — a label colour picked
   // from the unblended header can be the WRONG one once that blend happens.
-  // Read from the style rather than hard-coded so it tracks apply_theme(); the
-  // window colour underneath is forced opaque because a translucent chain has no
-  // bottom and the compositor's real backdrop is not knowable here.
-  const ImU32 col_canvas_bg =
-      composite_over(ImGui::GetColorU32(ImGuiCol_ChildBg),
-                     ImGui::GetColorU32(ImGuiCol_WindowBg) | IM_COL32_A_MASK);
+  const ImU32 col_canvas_bg = theme.canvas;
 
   const Fonts& fonts = app.fonts();
 
@@ -993,7 +1008,7 @@ void draw_graph_canvas(App& app) {
 
   // --- Draw edges first (under nodes) ----------------------------------------
   // PERF: skip any edge whose endpoints' bounding box is fully outside view.
-  const float edge_thick = std::clamp(1.5f * zoom, 0.75f, 3.0f);
+  const float edge_thick = std::clamp(1.25f * zoom, 0.75f, 2.5f);
   // #18 edge hover: only hit-test edges when the tooltip is enabled, the canvas is
   // hovered, and NO node is under the cursor (nodes win). Track the nearest edge.
   const bool want_edge_hover =
@@ -1008,7 +1023,7 @@ void draw_graph_canvas(App& app) {
   };
   static std::vector<PendingLabel> edge_labels;  // main thread only; keeps its buffer
   edge_labels.clear();
-  const bool want_labels = zoom > kZoomFull && fonts.small != nullptr;
+  const bool want_labels = zoom > kZoomFull && fonts.body != nullptr;
   const float kEdgePickPx = 6.0f;  // pointer must be within this many px of a curve
   // #99: ascending candidate indices, so edges still emit in layout order — the
   // grid de-duplicates an edge spanning several cells precisely so this holds.
@@ -1034,7 +1049,7 @@ void draw_graph_canvas(App& app) {
         hover_box >= 0 && (static_cast<int32_t>(e.from_display_id) == hover_box ||
                            static_cast<int32_t>(e.to_display_id) == hover_box);
     ImU32 ec = touches_hover ? col_edge_hi : col_edge;
-    float th = touches_hover ? edge_thick + 1.0f : edge_thick;
+    float th = touches_hover ? edge_thick + 0.75f : edge_thick;
     if (edge_dim && !touches_hover) ec = with_alpha_mul(ec, kDimAlpha);
     // #22: route the edge per the chosen style. Bezier uses the layout control
     // points; Orthogonal is a 3-segment Manhattan path (down / across / down);
@@ -1051,7 +1066,7 @@ void draw_graph_canvas(App& app) {
         dl->AddLine(p0, p3, ec, th);
         break;
       default:  // bezier
-        dl->AddBezierCubic(p0, p1, p2, p3, ec, th);
+        add_edge_curve(dl, p0, p1, p2, p3, ec, th);
         break;
     }
 
@@ -1062,7 +1077,7 @@ void draw_graph_canvas(App& app) {
       ImVec2 dir(0.0f, e.reversed ? -1.0f : 1.0f);
       if (vs.edge_routing == 2) dir = e.reversed ? p0 - p3 : p3 - p0;
       else if (vs.edge_routing != 1) dir = e.reversed ? p0 - p1 : p3 - p2;
-      add_arrowhead(dl, tip, dir, kArrowLen * zoom, touches_hover ? ec : with_alpha_mul(ec, 1.4f));
+      add_arrowhead(dl, tip, dir, kArrowLen * zoom, ec);
     }
     if (want_labels && !edge_dim && (e.piece & kEdgeLabel) != 0 && e.value_index != UINT32_MAX) {
       const bool curved = vs.edge_routing != 1 && vs.edge_routing != 2;
@@ -1098,14 +1113,14 @@ void draw_graph_canvas(App& app) {
       const std::string_view t = edge_label(values[l.value], buf);
       if (t.empty()) continue;
       const ImVec2 ts =
-          fonts.small->CalcTextSizeA(px, FLT_MAX, 0.0f, t.data(), t.data() + t.size());
+          fonts.body->CalcTextSizeA(px, FLT_MAX, 0.0f, t.data(), t.data() + t.size());
       const ImVec2 at(l.center.x - ts.x * 0.5f, l.center.y - ts.y * 0.5f);
       const ImRect r(ImVec2(at.x - 3.0f * zoom, at.y), ImVec2(at.x + ts.x + 3.0f * zoom, at.y + ts.y));
       if (std::any_of(placed.begin(), placed.end(), [&](const ImRect& q) { return q.Overlaps(r); }))
         continue;
       placed.push_back(r);
-      dl->AddRectFilled(r.Min, r.Max, with_alpha_mul(col_canvas_bg, 0.85f), 3.0f * zoom);
-      dl->AddText(fonts.small, px, at, l.col, t.data(), t.data() + t.size());
+      dl->AddRectFilled(r.Min, r.Max, col_canvas_bg, 3.0f * zoom);
+      dl->AddText(fonts.body, px, at, l.col, t.data(), t.data() + t.size());
     }
   }
 
@@ -1134,6 +1149,12 @@ void draw_graph_canvas(App& app) {
   // #99: both tiers walk the ascending candidate list (layout order preserved)
   // and reuse ONE NodeLabel across the loop, so no node costs an allocation.
   NodeLabel lab;
+  const auto& display = session.collapse().display_nodes();
+  auto is_io_box = [&](uint32_t did) { return did < display.size() && display[did].is_io(); };
+  // A model input or output is a pill, so the ends of the graph stand out by shape.
+  auto node_rounding = [&](uint32_t did) {
+    return zoom < kZoomMid ? 3.0f : (is_io_box(did) ? kNodeHeaderH * 0.5f : 6.0f) * zoom;
+  };
   if (zoom < kZoomFlat) {
     // Lowest LOD: one blob per collapse group / node, tinted by category.
     for (const uint32_t bi : vis_boxes) {
@@ -1193,9 +1214,7 @@ void draw_graph_canvas(App& app) {
       }
       if (dimmed) header = with_alpha_mul(header, kDimAlpha);
 
-      ImU32 body = dark ? IM_COL32(34, 38, 44, 255) : IM_COL32(244, 246, 249, 255);
-      if (hovered)
-        body = dark ? IM_COL32(48, 54, 62, 255) : IM_COL32(232, 238, 246, 255);
+      ImU32 body = hovered ? theme.body_hover : theme.body;
       if (dimmed) body = with_alpha_mul(body, kDimAlpha);
 
       // #150: the op_type sits INSIDE the header strip, so its colour is derived
@@ -1219,14 +1238,23 @@ void draw_graph_canvas(App& app) {
       } else {
         // Rounded body and coloured header. A node with nothing below its op type is
         // all header, like Netron's.
-        const float rounding = 5.0f * std::min(zoom, 1.0f);
         const float header_h = std::min(kNodeHeaderH * zoom, smax.y - smin.y);
         const bool has_body = smax.y - smin.y > header_h + 1.0f;
+        const bool io_box = is_io_box(b.display_id);
+        const float rounding = node_rounding(b.display_id);
+        if (zoom > kZoomFull && !dimmed) {
+          // Two faint layers make a soft edge; a real blur would need a texture.
+          dl->AddRectFilled(ImVec2(smin.x - zoom, smin.y + zoom),
+                            ImVec2(smax.x + zoom, smax.y + 3.0f * zoom), theme.shadow,
+                            rounding + zoom);
+          dl->AddRectFilled(ImVec2(smin.x, smin.y + zoom), ImVec2(smax.x, smax.y + 2.0f * zoom),
+                            theme.shadow, rounding);
+        }
         if (has_body) dl->AddRectFilled(smin, smax, body, rounding);
         dl->AddRectFilled(smin, ImVec2(smax.x, smin.y + header_h), header, rounding,
                           has_body ? ImDrawFlags_RoundCornersTop : ImDrawFlags_RoundCornersAll);
         if (hovered && !has_body)
-          dl->AddRectFilled(smin, smax, IM_COL32(255, 255, 255, 40), rounding);
+          dl->AddRectFilled(smin, smax, IM_COL32(255, 255, 255, 28), rounding);
         // #104: the cue must be legible, so a non-solid pattern is stroked in
         // the category colour rather than the theme's neutral border. A dark
         // grey dash on a dark body is invisible, which would make accessible
@@ -1244,7 +1272,7 @@ void draw_graph_canvas(App& app) {
             dl->AddText(f, px * zoom, at, col, t.data(), t.data() + t.size());
         };
         auto fade = [&](ImU32 col) { return dimmed ? with_alpha_mul(col, kDimAlpha) : col; };
-        const float left = smin.x + kNodePadX * zoom;
+        const float left = smin.x + (kNodePadX + (io_box ? kIoExtraPadX : 0.0f)) * zoom;
         dl->PushClipRect(smin, smax, true);
         if (zoom > kZoomFull) {
           const NodeContent& c = node_content(session, *layout, b.display_id);
@@ -1253,26 +1281,20 @@ void draw_graph_canvas(App& app) {
                c.title);
           float y = smin.y + (kNodeHeaderH + kNodeBodyPadY + (kNodeRowH - kNodeRowPx) * 0.5f) * zoom;
           if (!c.subtitle.empty()) {
-            text(fonts.small, kNodeRowPx, ImVec2(left, y), fade(col_text_muted), c.subtitle);
+            text(fonts.body, kNodeRowPx, ImVec2(left, y), fade(col_text_muted), c.subtitle);
             y += kNodeRowH * zoom;
           }
           for (const NodeRow& r : c.rows) {
             float x = left;
             if (!r.name.empty()) {
-              text(fonts.small, kNodeRowPx, ImVec2(x, y), fade(col_row_name), r.name);
-              x += fonts.small == nullptr
-                       ? 0.0f
-                       : fonts.small
-                                 ->CalcTextSizeA(kNodeRowPx * zoom, FLT_MAX, 0.0f, r.name.data(),
-                                                 r.name.data() + r.name.size())
-                                 .x +
-                             kNodeRowGap * zoom;
+              text(fonts.body, kNodeRowPx, ImVec2(x, y), fade(col_row_name), r.name);
+              x += (text_width(FontWeight::Regular, kNodeRowPx, r.name) + kNodeRowGap) * zoom;
             }
-            text(fonts.small, kNodeRowPx, ImVec2(x, y), fade(col_text_muted), r.value);
+            text(fonts.body, kNodeRowPx, ImVec2(x, y), fade(col_text_muted), r.value);
             y += kNodeRowH * zoom;
           }
         } else {
-          text(fonts.body, kNodeTitlePx,
+          text(fonts.bold, kNodeTitlePx,
                ImVec2(left, smin.y + (kNodeHeaderH - kNodeTitlePx) * 0.5f * zoom), col_label,
                lab.primary);
         }
@@ -1289,8 +1311,9 @@ void draw_graph_canvas(App& app) {
 
       // Selection / search-hit outlines.
       if (selected) {
-        dl->AddRect(ImVec2(smin.x - 2, smin.y - 2), ImVec2(smax.x + 2, smax.y + 2),
-                    col_accent, 6.0f, 0, 2.5f);
+        const float round = node_rounding(b.display_id) + 3.0f;
+        dl->AddRect(ImVec2(smin.x - 3, smin.y - 3), ImVec2(smax.x + 3, smax.y + 3),
+                    col_accent, round, 0, 2.0f);
       }
 
       // Feature 2: "+N" badge counting this consumer's hidden constant/
@@ -1299,17 +1322,17 @@ void draw_graph_canvas(App& app) {
       if (hide_const && zoom >= kZoomFlat &&
           b.display_id < rc.const_badge.size() &&
           rc.const_badge.size() == disp_count && rc.const_badge[b.display_id] > 0 &&
-          fonts.small != nullptr) {
+          fonts.body != nullptr) {
         char badge[16];
         std::snprintf(badge, sizeof(badge), "+%u",
                       static_cast<unsigned>(rc.const_badge[b.display_id]));
         float bs = text_px_for_badge(zoom);
-        ImVec2 ts = fonts.small->CalcTextSizeA(bs, FLT_MAX, 0.0f, badge);
+        ImVec2 ts = fonts.body->CalcTextSizeA(bs, FLT_MAX, 0.0f, badge);
         ImVec2 bp(smin.x - ts.x - 4.0f, smin.y);
         dl->AddRectFilled(ImVec2(bp.x - 2, bp.y - 1),
                           ImVec2(bp.x + ts.x + 2, bp.y + ts.y + 1),
                           IM_COL32(60, 66, 78, 230), 3.0f);
-        dl->AddText(fonts.small, bs, bp, col_text_muted, badge);
+        dl->AddText(fonts.body, bs, bp, col_text_muted, badge);
       }
     }
 

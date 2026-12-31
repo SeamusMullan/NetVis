@@ -125,7 +125,7 @@ bool less_by_col(const ir::Model& model, const ir::TensorRef& a,
 // Draw the flat-tensor table (spec §8.6). Only meaningful when has_graph==false,
 // but harmless otherwise (shows an empty table).
 void draw_tensor_table(App& app) {
-  if (!ImGui::Begin("Tensors")) {
+  if (!panel_detail::begin_main_view("Tensors")) {
     ImGui::End();
     return;
   }

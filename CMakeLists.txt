@@ -208,6 +208,7 @@ list(APPEND NETVIS_CORE_SRC
   ${CMAKE_SOURCE_DIR}/src/view/CategoryStyle.cpp  # #104: pure colour tables
   ${CMAKE_SOURCE_DIR}/src/view/ViewPrefs.cpp      # #151: JSON + filesystem only
   ${CMAKE_SOURCE_DIR}/src/view/TextContrast.cpp   # #150: WCAG contrast maths
+  ${CMAKE_SOURCE_DIR}/src/view/CanvasTheme.cpp    # the graph's colours
   ${CMAKE_SOURCE_DIR}/src/view/CanvasInput.cpp    # #158: pure gesture maths
 )
 
@@ -328,6 +329,7 @@ if(NETVIS_BUILD_APP)
   list(REMOVE_ITEM NETVIS_VIEW_SRC
     ${CMAKE_SOURCE_DIR}/src/view/SessionStore.cpp
     ${CMAKE_SOURCE_DIR}/src/view/CategoryStyle.cpp
+    ${CMAKE_SOURCE_DIR}/src/view/CanvasTheme.cpp
     ${CMAKE_SOURCE_DIR}/src/view/ViewPrefs.cpp
     ${CMAKE_SOURCE_DIR}/src/view/TextContrast.cpp
     ${CMAKE_SOURCE_DIR}/src/view/CanvasInput.cpp)
@@ -417,6 +419,8 @@ if(NETVIS_BUILD_APP)
   # license-agreement page + macOS/other license display are wired via
   # CPACK_RESOURCE_FILE_LICENSE below.
   install(FILES ${CMAKE_SOURCE_DIR}/LICENSE DESTINATION share/netvis)
+  # The font compiled into the app; its licence must go wherever the font goes.
+  install(FILES ${CMAKE_SOURCE_DIR}/assets/fonts/Inter-LICENSE.txt DESTINATION share/netvis)
   # Linux: ship the PNG icon for desktop-entry / launcher use (harmless elsewhere).
   if(UNIX AND NOT APPLE)
     install(FILES ${CMAKE_SOURCE_DIR}/assets/netvis.png

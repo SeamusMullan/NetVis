@@ -10,7 +10,10 @@
 // LayoutEngine.h defines SizeFn, referenced by the frozen ModelSession.h (via
 // App.h) but not included there; pre-include it so App.h compiles.
 #include "engine/LayoutEngine.h"
+#include "engine/TextMetrics.h"
 #include "view/App.h"
+#include "view/PanelHelpers.h"
+#include "view/fonts/InterFont.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -149,41 +152,30 @@ void apply_platform_override() {
   glfwInitHint(GLFW_PLATFORM, platform);
 }
 
-ImFont* try_load_font(ImGuiIO& io, float size) {
+// A font of the system, merged in after the built-in one for the characters it does not
+// have. ImGui loads a character when it is first drawn, so this costs only the file read.
+void merge_system_font(ImGuiIO& io, float size) {
   static const char* kCandidates[] = {
-      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-      "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-      "/usr/share/fonts/TTF/DejaVuSans.ttf",
       "/System/Library/Fonts/SFNS.ttf",
       "C:\\Windows\\Fonts\\segoeui.ttf",
+      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+      "/usr/share/fonts/TTF/DejaVuSans.ttf",
+      "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
   };
-  // v0.9.4: ImGui's default glyph range is U+0020..U+00FF, so every character
-  // above that renders as the missing-glyph box — which this codebase reads as a
-  // literal '?' on screen. The UI is full of typographic punctuation (em dashes
-  // in DiffPanel, CostPanel, GraphNav and elsewhere), and it has been shipping
-  // broken: an xvfb screenshot of the v0.9.4 empty state showed "what is inside
-  // them ?" where an em dash belonged.
-  //
-  // Rather than hunt every string and flatten it to ASCII — which would have to
-  // be re-policed on every new panel — extend the atlas once with the handful of
-  // punctuation code points the UI actually uses. The array must outlive the
-  // call: ImGui stores the POINTER, so a stack-local range would dangle and
-  // produce a garbled atlas.
-  static const ImWchar kRanges[] = {
-      0x0020, 0x00FF,  // Basic Latin + Latin-1 Supplement (ImGui's default)
-      0x2013, 0x2014,  // en dash, em dash
-      0x2018, 0x201D,  // curly single + double quotes
-      0x2026, 0x2026,  // horizontal ellipsis
-      0x00D7, 0x00D7,  // multiplication sign (the collapse-group "xN" badge)
-      0,
-  };
+  ImFontConfig cfg;
+  cfg.MergeMode = true;
   for (const char* path : kCandidates) {
-    std::ifstream probe(path, std::ios::binary);
-    if (!probe) continue;
-    ImFont* f = io.Fonts->AddFontFromFileTTF(path, size, nullptr, kRanges);
-    if (f != nullptr) return f;
+    if (!std::ifstream(path, std::ios::binary)) continue;
+    if (io.Fonts->AddFontFromFileTTF(path, size, &cfg) != nullptr) return;
   }
-  return nullptr;
+}
+
+ImFont* load_ui_font(ImGuiIO& io, const unsigned char* ttf, int bytes, float size) {
+  ImFontConfig cfg;
+  cfg.FontDataOwnedByAtlas = false;  // it is a constant of the program
+  ImFont* f = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(ttf), bytes, size, &cfg);
+  if (f != nullptr) merge_system_font(io, size);
+  return f;
 }
 
 }  // namespace
@@ -219,31 +211,25 @@ App::~App() {
   if (diff_jobs_) diff_jobs_->shutdown();
 }
 
-// Install the font-metric size function on a tab's session (spec §8.1). Layout
-// workers call this to measure each display node's box. It reads only glyph
-// advance widths from the pre-baked atlas (immutable after init) plus the
-// tab's own model/collapse state (published on the main thread before a layout
-// job is queued). Captures the specific ModelSession* so a tab's layout always
-// measures against ITS model, never the active tab's.
+// Install the size function the layout workers call to measure each node's box. It runs
+// off the main thread, so it uses the constant width table (engine/TextMetrics.h) and
+// never ImGui's fonts, which change while the main thread draws.
 void App::install_size_fn(Tab& tab) {
-  tab.session->set_size_fn_factory([this](const ir::Model& m, uint32_t graph,
-                                          const CollapseTree& collapse,
-                                          NodeContentOptions options) -> SizeFn {
+  tab.session->set_size_fn_factory([](const ir::Model& m, uint32_t graph,
+                                      const CollapseTree& collapse,
+                                      NodeContentOptions options) -> SizeFn {
     auto builder = std::make_shared<NodeContentBuilder>(m, graph, collapse, options);
-    return [this, builder](const DisplayNode& dn) -> Vec2 {
+    return [builder](const DisplayNode& dn) -> Vec2 {
       const NodeContent c = builder->build(dn);
-      auto width = [](const ImFont* f, float px, const std::string& s) {
-        return s.empty() ? 0.0f
-                         : const_cast<ImFont*>(f)
-                               ->CalcTextSizeA(px, FLT_MAX, 0.0f, s.data(), s.data() + s.size())
-                               .x;
+      const auto small = [](std::string_view s) {
+        return text_width(FontWeight::Regular, kNodeRowPx, s);
       };
-      float w = width(fonts_.bold, kNodeTitlePx, c.title);
-      w = std::max(w, width(fonts_.small, kNodeRowPx, c.subtitle));
+      float w = text_width(FontWeight::SemiBold, kNodeTitlePx, c.title);
+      if (dn.is_io()) w += kIoExtraPadX * 2.0f;  // its ends are round
+      w = std::max(w, small(c.subtitle));
       for (const NodeRow& r : c.rows) {
-        const float name = width(fonts_.small, kNodeRowPx, r.name);
-        w = std::max(w, name + (name > 0.0f ? kNodeRowGap : 0.0f) +
-                            width(fonts_.small, kNodeRowPx, r.value));
+        const float name = small(r.name);
+        w = std::max(w, name + (name > 0.0f ? kNodeRowGap : 0.0f) + small(r.value));
       }
       return Vec2{w + 2.0f * kNodePadX, c.height()};
     };
@@ -375,19 +361,13 @@ bool App::init_with(const std::string& initial_path, const InitConfig& cfg) {
   // saw before.
   platform_gestures_install(window_);
 
-  // Pre-bake three font handles for LOD text (spec §8.1). If no TTF is present,
-  // fall back to the built-in font and reuse it for all three roles.
-  fonts_.body = try_load_font(io, 16.0f);
-  fonts_.small = try_load_font(io, 12.0f);
-  fonts_.bold = try_load_font(io, 16.0f);
-  if (fonts_.body == nullptr) {
-    ImFont* def = io.Fonts->AddFontDefault();
-    fonts_.body = def;
-    fonts_.small = def;
-    fonts_.bold = def;
-  }
-  if (fonts_.small == nullptr) fonts_.small = fonts_.body;
+  // Two weights of the built-in font. ImGui renders each at the size and pixel density
+  // it is drawn at, so text stays sharp on a high-density screen and at any zoom.
+  fonts_.body = load_ui_font(io, kInterRegularTtf, kInterRegularTtfSize, 16.0f);
+  fonts_.bold = load_ui_font(io, kInterSemiBoldTtf, kInterSemiBoldTtfSize, 16.0f);
+  if (fonts_.body == nullptr) fonts_.body = io.Fonts->AddFontDefault();
   if (fonts_.bold == nullptr) fonts_.bold = fonts_.body;
+  panel_detail::set_heading_font(fonts_.bold);
 
   // #62: start with a single empty tab FIRST — session()/view() resolve to the
   // active tab, and load_prefs/reload_plugins/apply_theme below all use them, so
@@ -534,13 +514,19 @@ void App::draw_tab_bar() {
   // normal window padding.
   ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0.0f, 0.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, kTabStripPadY));
+  // Part of the window's frame, not a panel: no border and the menu bar's colour.
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg));
   const bool strip_open = ImGui::Begin("##model_tab_strip", nullptr, strip_flags);
-  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor();
+  ImGui::PopStyleVar(4);
 
   const ImGuiTabBarFlags flags = ImGuiTabBarFlags_AutoSelectNewTabs |
+                                 ImGuiTabBarFlags_DrawSelectedOverline |
                                  ImGuiTabBarFlags_Reorderable |
                                  ImGuiTabBarFlags_FittingPolicyScroll |
-                                 ImGuiTabBarFlags_TabListPopupButton;
+                                 (tabs_.size() > 5 ? ImGuiTabBarFlags_TabListPopupButton : 0);
   if (strip_open && ImGui::BeginTabBar("##model_tabs", flags)) {
     size_t to_close = tabs_.size();  // sentinel: nothing to close
     for (size_t i = 0; i < tabs_.size(); ++i) {
@@ -643,7 +629,10 @@ void App::frame() {
   }
 
   // --- Menu bar -------------------------------------------------------------
-  if (ImGui::BeginMainMenuBar()) {
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  const bool menu_bar = ImGui::BeginMainMenuBar();
+  ImGui::PopStyleVar();
+  if (menu_bar) {
     if (ImGui::BeginMenu("File")) {
       if (ImGui::MenuItem("Open...", "Ctrl+O")) open_file_dialog();
       if (ImGui::BeginMenu("Recent", !recent_.empty())) {
@@ -1868,80 +1857,131 @@ void App::apply_theme(bool dark) {
   // below are multiplied by the UI scale, and multiplying an already-scaled
   // style compounds on every theme switch or slider move (#104).
   s = ImGuiStyle();
-  // Rounded, slightly padded frames throughout (spec §8.7).
-  s.FrameRounding = 5.0f;
-  s.WindowRounding = 6.0f;
-  s.PopupRounding = 5.0f;
-  s.ChildRounding = 5.0f;
-  s.GrabRounding = 4.0f;
-  s.TabRounding = 5.0f;
-  s.ScrollbarRounding = 5.0f;
-  s.FramePadding = ImVec2(8, 5);
+  // Flat surfaces told apart by tone, hairline borders, and one accent colour that is
+  // used only for what is switched on or has the focus.
+  s.FrameRounding = 6.0f;
+  s.WindowRounding = 8.0f;
+  s.PopupRounding = 8.0f;
+  s.ChildRounding = 0.0f;  // docked panels are child windows; they meet edge to edge
+  s.GrabRounding = 6.0f;
+  s.TabRounding = 4.0f;
+  s.ScrollbarRounding = 8.0f;
+  s.ScrollbarSize = 12.0f;
+  s.WindowPadding = ImVec2(12, 10);
+  s.FramePadding = ImVec2(9, 5);
   s.ItemSpacing = ImVec2(8, 6);
+  s.CellPadding = ImVec2(6, 4);
   s.WindowBorderSize = 1.0f;
+  s.FrameBorderSize = 1.0f;
+  s.TabBarBorderSize = 0.0f;
+  s.TabBarOverlineSize = 2.0f;
+  s.DockingSeparatorSize = 1.0f;
+  s.SeparatorTextBorderSize = 1.0f;
+  s.SeparatorTextPadding = ImVec2(0, 6);
+  s.SeparatorTextAlign = ImVec2(0.0f, 0.5f);
+  s.WindowMenuButtonPosition = ImGuiDir_None;
 
   ImVec4* c = s.Colors;
-  auto set = [&](ImGuiCol id, float r, float g, float b, float a) {
-    c[id] = ImVec4(r, g, b, a);
+  auto set = [&](ImGuiCol id, int r, int g, int b, float a = 1.0f) {
+    c[id] = ImVec4(static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f,
+                   static_cast<float>(b) / 255.0f, a);
   };
   if (dark) {
-    set(ImGuiCol_Text, 0.90f, 0.91f, 0.93f, 1.00f);
-    set(ImGuiCol_TextDisabled, 0.45f, 0.47f, 0.52f, 1.00f);
-    set(ImGuiCol_WindowBg, 0.11f, 0.12f, 0.14f, 1.00f);
-    set(ImGuiCol_ChildBg, 0.10f, 0.11f, 0.13f, 1.00f);
-    set(ImGuiCol_PopupBg, 0.13f, 0.14f, 0.17f, 0.98f);
-    set(ImGuiCol_Border, 0.24f, 0.26f, 0.30f, 0.60f);
-    set(ImGuiCol_FrameBg, 0.17f, 0.19f, 0.22f, 1.00f);
-    set(ImGuiCol_FrameBgHovered, 0.22f, 0.25f, 0.29f, 1.00f);
-    set(ImGuiCol_FrameBgActive, 0.26f, 0.30f, 0.35f, 1.00f);
-    set(ImGuiCol_TitleBg, 0.10f, 0.11f, 0.13f, 1.00f);
-    set(ImGuiCol_TitleBgActive, 0.15f, 0.17f, 0.21f, 1.00f);
-    set(ImGuiCol_MenuBarBg, 0.13f, 0.14f, 0.17f, 1.00f);
-    set(ImGuiCol_Header, 0.20f, 0.32f, 0.48f, 0.80f);
-    set(ImGuiCol_HeaderHovered, 0.26f, 0.40f, 0.58f, 0.90f);
-    set(ImGuiCol_HeaderActive, 0.30f, 0.46f, 0.66f, 1.00f);
-    set(ImGuiCol_Button, 0.20f, 0.23f, 0.28f, 1.00f);
-    set(ImGuiCol_ButtonHovered, 0.28f, 0.42f, 0.62f, 1.00f);
-    set(ImGuiCol_ButtonActive, 0.32f, 0.48f, 0.70f, 1.00f);
-    set(ImGuiCol_CheckMark, 0.40f, 0.70f, 0.98f, 1.00f);
-    set(ImGuiCol_SliderGrab, 0.36f, 0.56f, 0.82f, 1.00f);
-    set(ImGuiCol_Tab, 0.14f, 0.16f, 0.19f, 1.00f);
-    set(ImGuiCol_TabSelected, 0.22f, 0.34f, 0.50f, 1.00f);
-    set(ImGuiCol_TabHovered, 0.28f, 0.42f, 0.62f, 1.00f);
-    set(ImGuiCol_Separator, 0.24f, 0.26f, 0.30f, 0.70f);
-    set(ImGuiCol_ScrollbarBg, 0.10f, 0.11f, 0.13f, 1.00f);
-    set(ImGuiCol_ScrollbarGrab, 0.28f, 0.30f, 0.35f, 1.00f);
+    set(ImGuiCol_Text, 226, 230, 237);
+    set(ImGuiCol_TextDisabled, 146, 154, 168);
+    set(ImGuiCol_WindowBg, 29, 32, 38);
+    set(ImGuiCol_ChildBg, 29, 32, 38, 0.0f);
+    set(ImGuiCol_PopupBg, 36, 40, 47);
+    set(ImGuiCol_Border, 255, 255, 255, 0.09f);
+    set(ImGuiCol_FrameBg, 42, 46, 54);
+    set(ImGuiCol_FrameBgHovered, 50, 55, 65);
+    set(ImGuiCol_FrameBgActive, 58, 64, 76);
+    set(ImGuiCol_TitleBg, 18, 20, 24);
+    set(ImGuiCol_TitleBgActive, 18, 20, 24);
+    set(ImGuiCol_TitleBgCollapsed, 18, 20, 24);
+    set(ImGuiCol_MenuBarBg, 18, 20, 24);
+    set(ImGuiCol_Header, 255, 255, 255, 0.07f);
+    set(ImGuiCol_HeaderHovered, 255, 255, 255, 0.11f);
+    set(ImGuiCol_HeaderActive, 255, 255, 255, 0.16f);
+    set(ImGuiCol_Button, 47, 52, 61);
+    set(ImGuiCol_ButtonHovered, 58, 64, 76);
+    set(ImGuiCol_ButtonActive, 68, 75, 89);
+    set(ImGuiCol_CheckMark, 96, 165, 250);
+    set(ImGuiCol_SliderGrab, 96, 165, 250);
+    set(ImGuiCol_SliderGrabActive, 132, 186, 252);
+    set(ImGuiCol_TabSelectedOverline, 96, 165, 250);
+    set(ImGuiCol_TabDimmedSelectedOverline, 96, 165, 250);
+    set(ImGuiCol_Tab, 18, 20, 24);
+    set(ImGuiCol_TabHovered, 42, 46, 54);
+    set(ImGuiCol_TabSelected, 29, 32, 38);
+    set(ImGuiCol_TabDimmed, 18, 20, 24);
+    set(ImGuiCol_TabDimmedSelected, 29, 32, 38);
+    set(ImGuiCol_Separator, 255, 255, 255, 0.10f);
+    set(ImGuiCol_SeparatorHovered, 96, 165, 250, 0.60f);
+    set(ImGuiCol_SeparatorActive, 96, 165, 250);
+    set(ImGuiCol_ScrollbarBg, 0, 0, 0, 0.0f);
+    set(ImGuiCol_ScrollbarGrab, 255, 255, 255, 0.14f);
+    set(ImGuiCol_ScrollbarGrabHovered, 255, 255, 255, 0.24f);
+    set(ImGuiCol_ScrollbarGrabActive, 255, 255, 255, 0.32f);
+    set(ImGuiCol_ResizeGrip, 255, 255, 255, 0.06f);
+    set(ImGuiCol_ResizeGripHovered, 96, 165, 250, 0.50f);
+    set(ImGuiCol_ResizeGripActive, 96, 165, 250, 0.90f);
+    set(ImGuiCol_TableHeaderBg, 36, 40, 47);
+    set(ImGuiCol_TableBorderStrong, 255, 255, 255, 0.10f);
+    set(ImGuiCol_TableBorderLight, 255, 255, 255, 0.06f);
+    set(ImGuiCol_TableRowBgAlt, 255, 255, 255, 0.025f);
+    set(ImGuiCol_PlotHistogram, 96, 165, 250);
+    set(ImGuiCol_TextSelectedBg, 96, 165, 250, 0.35f);
+    set(ImGuiCol_DockingPreview, 96, 165, 250, 0.45f);
+    set(ImGuiCol_DockingEmptyBg, 21, 23, 27);
   } else {
-    set(ImGuiCol_Text, 0.11f, 0.12f, 0.15f, 1.00f);
-    set(ImGuiCol_TextDisabled, 0.50f, 0.52f, 0.56f, 1.00f);
-    set(ImGuiCol_WindowBg, 0.96f, 0.96f, 0.97f, 1.00f);
-    set(ImGuiCol_ChildBg, 0.98f, 0.98f, 0.99f, 1.00f);
-    set(ImGuiCol_PopupBg, 0.99f, 0.99f, 1.00f, 0.98f);
-    set(ImGuiCol_Border, 0.72f, 0.74f, 0.78f, 0.70f);
-    set(ImGuiCol_FrameBg, 0.90f, 0.91f, 0.93f, 1.00f);
-    set(ImGuiCol_FrameBgHovered, 0.85f, 0.88f, 0.93f, 1.00f);
-    set(ImGuiCol_FrameBgActive, 0.80f, 0.85f, 0.92f, 1.00f);
-    set(ImGuiCol_TitleBg, 0.88f, 0.89f, 0.91f, 1.00f);
-    set(ImGuiCol_TitleBgActive, 0.78f, 0.83f, 0.90f, 1.00f);
-    set(ImGuiCol_MenuBarBg, 0.90f, 0.91f, 0.93f, 1.00f);
-    set(ImGuiCol_Header, 0.62f, 0.74f, 0.90f, 0.80f);
-    set(ImGuiCol_HeaderHovered, 0.54f, 0.70f, 0.90f, 0.90f);
-    set(ImGuiCol_HeaderActive, 0.46f, 0.64f, 0.88f, 1.00f);
-    set(ImGuiCol_Button, 0.86f, 0.88f, 0.91f, 1.00f);
-    set(ImGuiCol_ButtonHovered, 0.66f, 0.78f, 0.94f, 1.00f);
-    set(ImGuiCol_ButtonActive, 0.56f, 0.72f, 0.92f, 1.00f);
-    set(ImGuiCol_CheckMark, 0.18f, 0.44f, 0.78f, 1.00f);
-    set(ImGuiCol_SliderGrab, 0.44f, 0.62f, 0.86f, 1.00f);
-    set(ImGuiCol_Tab, 0.86f, 0.88f, 0.91f, 1.00f);
-    set(ImGuiCol_TabSelected, 0.70f, 0.80f, 0.93f, 1.00f);
-    set(ImGuiCol_TabHovered, 0.60f, 0.74f, 0.92f, 1.00f);
-    // Tabs of an unfocused dock keep ImGui's dark defaults otherwise, which puts
-    // this theme's dark text on dark blue.
-    set(ImGuiCol_TabDimmed, 0.88f, 0.90f, 0.93f, 1.00f);
-    set(ImGuiCol_TabDimmedSelected, 0.78f, 0.85f, 0.94f, 1.00f);
-    set(ImGuiCol_Separator, 0.72f, 0.74f, 0.78f, 0.70f);
-    set(ImGuiCol_ScrollbarBg, 0.92f, 0.93f, 0.95f, 1.00f);
-    set(ImGuiCol_ScrollbarGrab, 0.72f, 0.74f, 0.78f, 1.00f);
+    set(ImGuiCol_Text, 27, 31, 40);
+    set(ImGuiCol_TextDisabled, 98, 107, 123);
+    set(ImGuiCol_WindowBg, 253, 253, 254);
+    set(ImGuiCol_ChildBg, 253, 253, 254, 0.0f);
+    set(ImGuiCol_PopupBg, 255, 255, 255);
+    set(ImGuiCol_Border, 15, 23, 42, 0.14f);
+    set(ImGuiCol_FrameBg, 238, 241, 245);
+    set(ImGuiCol_FrameBgHovered, 229, 234, 241);
+    set(ImGuiCol_FrameBgActive, 219, 226, 236);
+    set(ImGuiCol_TitleBg, 233, 236, 241);
+    set(ImGuiCol_TitleBgActive, 233, 236, 241);
+    set(ImGuiCol_TitleBgCollapsed, 233, 236, 241);
+    set(ImGuiCol_MenuBarBg, 233, 236, 241);
+    set(ImGuiCol_Header, 15, 23, 42, 0.06f);
+    set(ImGuiCol_HeaderHovered, 15, 23, 42, 0.10f);
+    set(ImGuiCol_HeaderActive, 15, 23, 42, 0.15f);
+    set(ImGuiCol_Button, 232, 236, 242);
+    set(ImGuiCol_ButtonHovered, 221, 227, 236);
+    set(ImGuiCol_ButtonActive, 208, 216, 228);
+    set(ImGuiCol_CheckMark, 37, 99, 235);
+    set(ImGuiCol_SliderGrab, 37, 99, 235);
+    set(ImGuiCol_SliderGrabActive, 29, 78, 216);
+    set(ImGuiCol_TabSelectedOverline, 37, 99, 235);
+    set(ImGuiCol_TabDimmedSelectedOverline, 37, 99, 235);
+    set(ImGuiCol_Tab, 233, 236, 241);
+    set(ImGuiCol_TabHovered, 243, 245, 248);
+    set(ImGuiCol_TabSelected, 253, 253, 254);
+    set(ImGuiCol_TabDimmed, 233, 236, 241);
+    set(ImGuiCol_TabDimmedSelected, 253, 253, 254);
+    set(ImGuiCol_Separator, 15, 23, 42, 0.13f);
+    set(ImGuiCol_SeparatorHovered, 37, 99, 235, 0.60f);
+    set(ImGuiCol_SeparatorActive, 37, 99, 235);
+    set(ImGuiCol_ScrollbarBg, 0, 0, 0, 0.0f);
+    set(ImGuiCol_ScrollbarGrab, 15, 23, 42, 0.20f);
+    set(ImGuiCol_ScrollbarGrabHovered, 15, 23, 42, 0.32f);
+    set(ImGuiCol_ScrollbarGrabActive, 15, 23, 42, 0.42f);
+    set(ImGuiCol_ResizeGrip, 15, 23, 42, 0.08f);
+    set(ImGuiCol_ResizeGripHovered, 37, 99, 235, 0.50f);
+    set(ImGuiCol_ResizeGripActive, 37, 99, 235, 0.90f);
+    set(ImGuiCol_TableHeaderBg, 238, 241, 245);
+    set(ImGuiCol_TableBorderStrong, 15, 23, 42, 0.14f);
+    set(ImGuiCol_TableBorderLight, 15, 23, 42, 0.08f);
+    set(ImGuiCol_TableRowBgAlt, 15, 23, 42, 0.025f);
+    set(ImGuiCol_PlotHistogram, 37, 99, 235);
+    set(ImGuiCol_TextSelectedBg, 37, 99, 235, 0.25f);
+    set(ImGuiCol_DockingPreview, 37, 99, 235, 0.35f);
+    set(ImGuiCol_DockingEmptyBg, 243, 245, 248);
   }
 
   // #104: UI scale. It multiplies the style sizes set above and the default
@@ -1953,8 +1993,7 @@ void App::apply_theme(bool dark) {
   s.ScaleAllSizes(scale);
   // Keyboard focus ring (#104). ImGuiCol_NavCursor is the 1.91.4 name; the
   // vendored header keeps ImGuiCol_NavHighlight as an alias for older callers.
-  s.Colors[ImGuiCol_NavCursor] = dark ? ImVec4(0.40f, 0.70f, 0.98f, 1.00f)
-                                      : ImVec4(0.18f, 0.44f, 0.78f, 1.00f);
+  s.Colors[ImGuiCol_NavCursor] = s.Colors[ImGuiCol_CheckMark];
 }
 
 void App::enter_subgraph(uint32_t graph_index) {

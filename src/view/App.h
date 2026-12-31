@@ -363,14 +363,12 @@ struct ViewState {
 
 /// Text sizes inside a node box at 100% zoom; the layout measures with the same ones.
 inline constexpr float kNodeTitlePx = 15.0f;
-inline constexpr float kNodeRowPx = 12.0f;
+inline constexpr float kNodeRowPx = 13.0f;
 
-/// Pre-baked font sizes for LOD text: below a threshold the canvas switches to
-/// no-text rather than drawing illegible glyphs.
+/// The two weights of the UI font. ImGui draws either one at any size.
 struct Fonts {
-  ImFont* body = nullptr;    // default UI
-  ImFont* small = nullptr;   // node subtitle
-  ImFont* bold = nullptr;    // node op_type / headers
+  ImFont* body = nullptr;
+  ImFont* bold = nullptr;  // node titles and panel headings
 };
 
 /// One open model = one Tab (#62). Each tab owns its own JobSystem: the generation

@@ -425,7 +425,7 @@ void draw_comparison_ladder(App& app, bool lock_slots) {
 void draw_cost_delta(const DiffLoader& dl, const ModelSession& s, size_t slot,
                      const ir::Model& a_model, uint32_t a_gi,
                      const ir::Model& b_model) {
-  ImGui::SeparatorText("Cost delta (B - A)");
+  panel_detail::heading("Cost delta (B - A)");
 
   static SlotKey ck;
   static bool ck_valid = false;
@@ -982,14 +982,14 @@ void draw_diff_panel(App& app) {
     return;
   }
 
-  ImGui::SeparatorText("Comparisons");
+  panel_detail::heading("Comparisons");
   draw_comparison_ladder(app, decoding);
 
   // Everything below is the ACTIVE slot: it is the one tinting the graph, so
   // pairing the on-screen colors with another slot's numbers would misread the
   // canvas. Re-read the index AFTER the ladder — a removal there compacts.
   const size_t ai = dl.active_comparison();
-  ImGui::SeparatorText("Active comparison");
+  panel_detail::heading("Active comparison");
 
   switch (dl.state_of(ai)) {
     case DiffLoadState::Empty:
@@ -1029,7 +1029,7 @@ void draw_diff_panel(App& app) {
   // pre-#36 single inline computation assumed one comparison and is now wrong.
   const bool primary_matches = slot_primary_matches(dl, ai, s);
 
-  ImGui::SeparatorText("Summary");
+  panel_detail::heading("Summary");
   // #152: label and count are two items so a paste is the bare number. The label
   // keeps its own colour, so the row still reads exactly as it did; SameLine(0,0)
   // adds no gap, preserving the space-padded alignment.
@@ -1134,7 +1134,7 @@ void draw_diff_panel(App& app) {
 
   // #37: export the change report (markdown / TSV) for the ACTIVE slot.
   if (a_model != nullptr && b_model != nullptr) {
-    ImGui::SeparatorText("Export");
+    panel_detail::heading("Export");
     // The completion side lives in poll_report_export(), called at the top of
     // this function so a closed or collapsed panel cannot strand the write.
     auto do_export = [&](bool tsv) {
@@ -1155,7 +1155,7 @@ void draw_diff_panel(App& app) {
     if (ImGui::Button("Export .tsv")) do_export(true);
   }
 
-  ImGui::SeparatorText("Details");
+  panel_detail::heading("Details");
   list_a("Removed (primary only)", DiffStatus::Removed, kColRemoved);
   list_a("Changed", DiffStatus::Changed, kColChanged);
   list_b_added();

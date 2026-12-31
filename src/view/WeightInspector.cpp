@@ -298,7 +298,7 @@ void draw_quant_preview(App& app, PendingDecode& d) {
 // i.e. never for a quantized_unsupported A-side tensor -- its min/max/mean/std
 // are meaningless placeholders, so a delta against them would be too).
 void draw_comparison_section(App& app, PendingDecode& d, const TensorStats& s) {
-  ImGui::SeparatorText("Comparison");
+  panel_detail::heading("Comparison");
   // Sticky across tensor selections: the flag lives in ViewState (not here) so
   // a user walking a quant ladder doesn't have to re-enable it per tensor.
   ImGui::Checkbox("Compare with comparison model", &app.view().inspector_compare);
@@ -459,7 +459,9 @@ void draw_weight_inspector(App& app) {
   PendingDecode& d = app.decode();
 
   if (!d.active) {
+    ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("Open a weight in Properties and click Inspect values.");
+    ImGui::PopTextWrapPos();
     ImGui::End();
     return;
   }
@@ -554,7 +556,7 @@ void draw_weight_inspector(App& app) {
   }
 
   // Stats table.
-  ImGui::SeparatorText("Statistics");
+  panel_detail::heading("Statistics");
   const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg;
   if (ImGui::BeginTable("stats", 2, flags)) {
     ImGui::TableSetupColumn("stat", ImGuiTableColumnFlags_WidthFixed, 130.0f);
@@ -583,13 +585,13 @@ void draw_weight_inspector(App& app) {
     ImGui::EndTable();
   }
 
-  ImGui::SeparatorText("Histogram");
+  panel_detail::heading("Histogram");
   draw_histogram(s);
 
   // #51: argmin/argmax with their multi-dim coordinates ("jump to"). Skip an
   // extreme whose index is UINT64_MAX (no finite element was scanned).
   if (s.min_index != UINT64_MAX || s.max_index != UINT64_MAX) {
-    ImGui::SeparatorText("Extremes");
+    panel_detail::heading("Extremes");
     // Only the COORDINATE is copyable: the extreme value itself is already a
     // copy-box one section up in the statistics table.
     if (s.min_index != UINT64_MAX) {
@@ -625,7 +627,7 @@ void draw_weight_inspector(App& app) {
   // #46: per-output-channel stats. Collapsible + virtualized (up to kMaxChannels
   // rows). Capped tensors show a note instead of an unbounded table.
   if (s.per_channel_capped) {
-    ImGui::SeparatorText("Per-channel");
+    panel_detail::heading("Per-channel");
     ImGui::TextDisabled("too many channels (>%u) - per-channel stats omitted",
                         kMaxChannels);
   } else if (!s.per_channel.empty()) {
@@ -671,7 +673,7 @@ void draw_weight_inspector(App& app) {
     }
   }
 
-  ImGui::SeparatorText("Export");
+  panel_detail::heading("Export");
   if (ImGui::Button("Export .npy")) do_export(app, t, /*raw=*/false);
   ImGui::SameLine();
   if (ImGui::Button("Export raw .bin")) do_export(app, t, /*raw=*/true);

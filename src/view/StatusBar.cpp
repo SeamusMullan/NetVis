@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "imgui.h"
+#include "imgui_internal.h"  // BringWindowToDisplayFront
 
 // LayoutEngine.h defines SizeFn, referenced by the frozen ModelSession.h that
 // App.h pulls in without including it; include it first so App.h compiles.
@@ -84,7 +85,7 @@ const DetectTag& detected_tag(ModelSession& session) {
 // Append "label Xms . " for a stage that actually ran (>0), spec §8.7 omits 0.
 void append_timing(std::string& out, const char* label, double ms) {
   if (ms <= 0.0) return;
-  if (!out.empty()) out += "  .  ";
+  if (!out.empty()) out += "  \xC2\xB7  ";
   char buf[48];
   std::snprintf(buf, sizeof(buf), "%s %.0fms", label, ms);
   out += buf;
@@ -122,9 +123,14 @@ void draw_status_bar(App& app) {
   // 9px of it off the bottom of the screen. Relax it for this window only.
   ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0.0f, 0.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 2.0f));
-  if (!ImGui::Begin("##status_bar", nullptr, flags)) {
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg));
+  const bool open = ImGui::Begin("##status_bar", nullptr, flags);
+  ImGui::PopStyleColor();
+  ImGui::PopStyleVar(4);
+  if (!open) {
     ImGui::End();
-    ImGui::PopStyleVar(2);
     return;
   }
 
@@ -136,7 +142,9 @@ void draw_status_bar(App& app) {
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
                         ImGui::GetStyleColorVec4(ImGuiCol_FrameBgHovered));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
   if (ImGui::SmallButton("About NetVis")) app.view().show_about = true;
+  ImGui::PopStyleVar();
   ImGui::PopStyleColor(2);
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open About Window");
   ImGui::SameLine();
@@ -213,7 +221,7 @@ void draw_status_bar(App& app) {
       tensors += g.initializers.size();
     }
     char buf[128];
-    std::snprintf(buf, sizeof(buf), "%llu nodes  .  %llu tensors  |  ",
+    std::snprintf(buf, sizeof(buf), "%llu nodes  \xC2\xB7  %llu tensors  |  ",
                   static_cast<unsigned long long>(nodes),
                   static_cast<unsigned long long>(tensors));
     right += buf;
@@ -233,7 +241,6 @@ void draw_status_bar(App& app) {
   ImGui::TextDisabled("%s", right.c_str());
 
   ImGui::End();
-  ImGui::PopStyleVar(2);
 }
 
 // Draw the toast stack (spec §8.7): translucent boxes bottom-right, above the
@@ -261,14 +268,13 @@ void draw_toasts(App& app) {
     ImVec2 pos(vp->WorkPos.x + vp->WorkSize.x - margin, y);
 
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-    ImGui::SetNextWindowBgAlpha(0.85f * alpha);
+    ImGui::SetNextWindowBgAlpha(0.96f * alpha);
     ImGui::SetNextWindowViewport(vp->ID);
 
     const ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
-        ImGuiWindowFlags_NoFocusOnAppearing |
-        ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav |
+        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
         ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize;
 
     char win_id[32];
@@ -278,8 +284,12 @@ void draw_toasts(App& app) {
       ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.35f, 0.10f, 0.10f, 1.0f));
     }
     if (ImGui::Begin(win_id, nullptr, flags)) {
+      // Above everything. A toast takes no focus, so nothing else would raise it: with
+      // NoBringToFrontOnFocus it sat behind the docked panels and was never seen.
+      ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
       ImVec4 col = t.is_error ? ImVec4(1.0f, 0.75f, 0.75f, alpha)
-                              : ImVec4(1.0f, 1.0f, 1.0f, alpha);
+                              : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+      if (!t.is_error) col.w = alpha;
       ImGui::PushTextWrapPos(360.0f);
       ImGui::TextColored(col, "%s", t.text.c_str());
       ImGui::PopTextWrapPos();
