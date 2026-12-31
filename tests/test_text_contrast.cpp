@@ -11,15 +11,14 @@
 // WHAT IS NOT COVERED: the draw call itself. GraphCanvas.cpp needs ImGui and
 // cannot be linked here, so what this file pins is the maths plus the exact
 // colour arithmetic the canvas performs (dim multiplier, body-over-canvas
-// compositing). The canvas constants are duplicated below rather than shared,
-// because sharing them would mean dragging ImVec4/ImU32 into core; each copy
-// names its source so a drift shows up as a failing test rather than silently.
+// compositing), on the colours it draws with (view/CanvasTheme.h).
 #include <doctest/doctest.h>
 
 #include <cstdint>
 #include <string>
 
 #include "engine/OpCategory.h"
+#include "view/CanvasTheme.h"
 #include "view/CategoryStyle.h"
 #include "view/TextContrast.h"
 
@@ -36,16 +35,12 @@ constexpr uint32_t pack(int r, int g, int b) {
          (static_cast<uint32_t>(g) << 8) | static_cast<uint32_t>(r);
 }
 
-// --- The canvas's own numbers, duplicated (see the header note) --------------
-// ImGuiCol_ChildBg from App::apply_theme(): 0.10,0.11,0.13 dark / 0.98,0.98,0.99
-// light, through ImGui's float->u32 conversion ((int)(f*255+0.5f)).
-constexpr uint32_t kCanvasDark = pack(26, 28, 33);
-constexpr uint32_t kCanvasLight = pack(250, 250, 252);
-// Node body rects, from GraphCanvas.cpp's node loop.
-constexpr uint32_t kBodyDark = pack(34, 38, 44);
-constexpr uint32_t kBodyDarkHover = pack(48, 54, 62);
-constexpr uint32_t kBodyLight = pack(244, 246, 249);
-constexpr uint32_t kBodyLightHover = pack(232, 238, 246);
+const uint32_t kCanvasDark = canvas_theme(true).canvas;
+const uint32_t kCanvasLight = canvas_theme(false).canvas;
+const uint32_t kBodyDark = canvas_theme(true).body;
+const uint32_t kBodyDarkHover = canvas_theme(true).body_hover;
+const uint32_t kBodyLight = canvas_theme(false).body;
+const uint32_t kBodyLightHover = canvas_theme(false).body_hover;
 // kDimAlpha (0.18f) applied by with_alpha_mul(): ImGui round-trips the alpha as
 // (int)(1.0f * 0.18f * 255.0f + 0.5f) == 46.
 constexpr uint32_t kDimA = 46;
@@ -181,19 +176,25 @@ TEST_CASE("the diff and cost overlays are covered by the same guarantee") {
   }
 }
 
-TEST_CASE("the second label line still clears AA on the node body") {
-  // The secondary line is drawn BELOW the header with col_text_muted, so #150
-  // deliberately left it alone — but "left alone" has to be a measurement, not
-  // an assumption, especially once dimming composites the body over the canvas.
-  const uint32_t muted_dark = pack(160, 168, 180);
-  const uint32_t muted_light = pack(90, 100, 116);
-  CHECK(contrast_ratio(muted_dark, composite_over(kBodyDark, kCanvasDark)) >= kAA);
-  CHECK(contrast_ratio(muted_dark, composite_over(kBodyDarkHover, kCanvasDark)) >= kAA);
-  CHECK(contrast_ratio(muted_dark,
-                       composite_over(dimmed(kBodyDark), kCanvasDark)) >= kAA);
-  CHECK(contrast_ratio(muted_light, composite_over(kBodyLight, kCanvasLight)) >= kAA);
-  CHECK(contrast_ratio(muted_light,
-                       composite_over(kBodyLightHover, kCanvasLight)) >= kAA);
-  CHECK(contrast_ratio(muted_light,
-                       composite_over(dimmed(kBodyLight), kCanvasLight)) >= kAA);
+TEST_CASE("the text on node bodies and on edges clears AA in both themes") {
+  for (const bool dark : {true, false}) {
+    CAPTURE(dark);
+    const CanvasTheme& t = canvas_theme(dark);
+    for (const uint32_t text : {t.text, t.text_muted}) {
+      CHECK(contrast_ratio(text, t.body) >= kAA);
+      CHECK(contrast_ratio(text, t.body_hover) >= kAA);
+      CHECK(contrast_ratio(text, composite_over(dimmed(t.body), t.canvas)) >= kAA);
+      CHECK(contrast_ratio(text, t.canvas) >= kAA);  // the shapes on edges
+    }
+  }
+}
+
+TEST_CASE("edges and the selection stand out from the canvas") {
+  // 3:1 is the WCAG threshold for graphics that carry meaning.
+  for (const bool dark : {true, false}) {
+    CAPTURE(dark);
+    const CanvasTheme& t = canvas_theme(dark);
+    CHECK(contrast_ratio(t.edge, t.canvas) >= 3.0);
+    CHECK(contrast_ratio(t.accent, t.canvas) >= 3.0);
+  }
 }

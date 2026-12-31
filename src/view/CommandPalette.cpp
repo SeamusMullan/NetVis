@@ -196,7 +196,7 @@ void draw_command_palette(App& app) {
   if (entered && n > 0) to_run = ranked[selected].cmd;
 
   // Results list (scroll region, bounded height).
-  ImGui::BeginChild("##palette_results", ImVec2(0, 320), true);
+  ImGui::BeginChild("##palette_results", ImVec2(0, 320));
   for (int r = 0; r < n; ++r) {
     const Command& c = cmds[ranked[r].cmd];
     const bool is_sel = (r == selected);

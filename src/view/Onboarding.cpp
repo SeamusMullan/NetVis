@@ -10,10 +10,12 @@
 // a different security proposition from one that reads a file you gave it).
 #include "view/Onboarding.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <vector>
 
+#define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
 
 // LayoutEngine.h defines SizeFn, which the frozen ModelSession.h (pulled in by
@@ -21,6 +23,10 @@
 #include "engine/LayoutEngine.h"
 #include "engine/ModelSession.h"
 #include "view/App.h"
+#include "engine/NodeContent.h"
+#include "view/CanvasTheme.h"
+#include "view/PanelHelpers.h"
+#include "view/TextContrast.h"
 
 namespace netvis {
 
@@ -294,7 +300,7 @@ void draw_empty_state(App& app) {
              vp->WorkPos.y + vp->WorkSize.y * 0.5f),
       ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
   ImGui::SetNextWindowSize(ImVec2(560.0f, 460.0f), ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin("Welcome")) {
+  if (!panel_detail::begin_main_view("Welcome")) {
     ImGui::End();
     return;
   }
@@ -307,51 +313,102 @@ void draw_empty_state(App& app) {
   bool want_dialog = false;
   std::string want_path;
 
-  ImGui::TextWrapped(
-      "NetVis reads neural-network model files and shows you what is inside "
-      "them \u2014 the compute graph, the tensors, and what they cost.");
-  ImGui::Spacing();
+  // One column in the middle of the panel, so the eye lands on the button.
+  const float em = ImGui::GetFontSize();
+  const ImVec2 avail = ImGui::GetContentRegionAvail();
+  const float col = std::min(avail.x, 34.0f * em);
+  ImGui::SetCursorPos(ImGui::GetCursorPos() +
+                      ImVec2((avail.x - col) * 0.5f, std::max(0.0f, avail.y * 0.12f)));
+  // NavFlattened: the keyboard walks these items as part of the panel (#104).
+  ImGui::BeginChild("##welcome", ImVec2(col, 0.0f), ImGuiChildFlags_NavFlattened);
+  auto centre = [&](float w) {
+    ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
+  };
+  const float logo = 4.5f * em;
+  centre(logo);
+  draw_logo(logo);
+  ImGui::PushFont(app.fonts().bold, ImGui::GetStyle().FontSizeBase * 1.7f);
+  centre(ImGui::CalcTextSize("NetVis").x);
+  ImGui::TextUnformatted("NetVis");
+  ImGui::PopFont();
+  const char* tagline = "See what is inside a neural-network model file.";
+  centre(ImGui::CalcTextSize(tagline).x);
+  ImGui::TextDisabled("%s", tagline);
+  ImGui::Dummy(ImVec2(0.0f, 0.5f * em));
 
   // --- How to open something ------------------------------------------------
-  ImGui::SeparatorText("Open a model");
-  if (ImGui::Button("Open model...", ImVec2(150.0f, 0.0f))) want_dialog = true;
-  ImGui::SameLine();
-  ImGui::TextDisabled("Ctrl+O, or File > Open");
-  ImGui::BulletText("Drag a model file onto this window.");
-  ImGui::BulletText(
-      "ONNX, TFLite, SafeTensors, GGUF, PyTorch, OpenVINO, CoreML, Keras,"
-      " NumPy.");
+  const float button_w = 13.0f * em;
+  centre(button_w);
+  const CanvasTheme& theme = canvas_theme(app.view().dark_theme);
+  ImGui::PushStyleColor(ImGuiCol_Button, theme.accent);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, (theme.accent & 0x00FFFFFFu) | (220u << 24));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, (theme.accent & 0x00FFFFFFu) | (190u << 24));
+  ImGui::PushStyleColor(ImGuiCol_Text, readable_label_color(theme.accent, theme.canvas));
+  if (ImGui::Button("Open model...", ImVec2(button_w, 2.2f * em))) want_dialog = true;
+  ImGui::PopStyleColor(4);
+  const char* hint = "Ctrl+O, or drag a file onto this window";
+  centre(ImGui::CalcTextSize(hint).x);
+  ImGui::TextDisabled("%s", hint);
+  const char* formats =
+      "ONNX, TFLite, SafeTensors, GGUF, PyTorch, OpenVINO, CoreML, Keras, NumPy";
+  if (const float w = ImGui::CalcTextSize(formats).x; w <= col) {
+    centre(w);
+    ImGui::TextDisabled("%s", formats);
+  } else {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", formats);
+    ImGui::PopTextWrapPos();
+  }
+  ImGui::Dummy(ImVec2(0.0f, 0.5f * em));
 
   // --- Somewhere to pick up where they left off -----------------------------
   const std::vector<std::string>& recent = app.recent_files();
   if (!recent.empty()) {
-    ImGui::SeparatorText("Recent");
+    panel_detail::heading("Recent");
     for (size_t i = 0; i < recent.size(); ++i) {
+      // The name first: it is what people look for, and the folder only tells two apart.
+      const size_t slash = recent[i].find_last_of("/\\");
+      const std::string name = slash == std::string::npos ? recent[i] : recent[i].substr(slash + 1);
+      const std::string dir = slash == std::string::npos ? std::string() : recent[i].substr(0, slash);
       ImGui::PushID(static_cast<int>(i));
-      if (ImGui::Selectable(recent[i].c_str())) want_path = recent[i];
+      if (ImGui::Selectable("##open")) want_path = recent[i];
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", recent[i].c_str());
+      ImGui::SameLine(0.0f, 0.0f);
+      ImGui::TextUnformatted(name.c_str());
+      ImGui::SameLine();
+      const float room = ImGui::GetContentRegionAvail().x;
+      const size_t fits = static_cast<size_t>(std::max(room, 0.0f) / (0.55f * em));
+      ImGui::TextDisabled("%s", fits > 8 ? elide_middle(dir, fits).c_str() : "");
       ImGui::PopID();
     }
   }
 
   // --- Something to open right now ------------------------------------------
-  ImGui::SeparatorText("Where to find models");
-  ImGui::TextWrapped(
-      "These are links, not downloads. NetVis does not fetch anything; open one "
-      "in your browser if you want to, then open the file you get.");
-  for (const SampleSource& s : kSampleSources) {
-    ImGui::BulletText("%s", s.label);
-    ImGui::Indent();
-    draw_copy_link(app, s.url);
-    ImGui::Unindent();
+  panel_detail::heading("Where to find models");
+  for (const SampleSource& src : kSampleSources) {
+    ImGui::PushID(src.url);
+    if (ImGui::Selectable(src.label)) {
+      ImGui::SetClipboardText(src.url);
+      app.add_toast("Link copied to the clipboard", false);
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s\nClick to copy the link. NetVis never opens a network connection.",
+                        src.url);
+    ImGui::PopID();
   }
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextDisabled("Click a line to copy its link. NetVis does not download anything.");
+  ImGui::PopTextWrapPos();
 
   // --- The way back to the rest of the app ----------------------------------
-  ImGui::SeparatorText("Getting around");
+  panel_detail::heading("Getting around");
   if (ImGui::Button("Keyboard shortcuts")) app.view().show_shortcuts = true;
   ImGui::SameLine();
   if (ImGui::Button("Preferences")) app.view().show_preferences = true;
   ImGui::SameLine();
-  ImGui::TextDisabled("Ctrl+P opens the command palette.");
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextDisabled("Ctrl+P opens the command palette");
+  ImGui::EndChild();
 
   ImGui::End();
 
@@ -419,7 +476,7 @@ void draw_about_window(App& app) {
   // binary has no shell-launch capability and gains none for an About window.
   // A row that looked like it opened a browser or a mail client and did not
   // would teach the reader to distrust the version string above it.
-  ImGui::SeparatorText("Author");
+  panel_detail::heading("Author");
   ImGui::TextDisabled("Click any line below to copy it. Nothing is opened for you.");
   ImGui::BulletText("GitHub");
   ImGui::Indent();
@@ -442,7 +499,7 @@ void draw_about_window(App& app) {
   ImGui::Unindent();
 
   // --- Build ----------------------------------------------------------------
-  ImGui::SeparatorText("This build");
+  panel_detail::heading("This build");
   const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                 ImGuiTableFlags_SizingStretchProp;
   if (ImGui::BeginTable("about_build", 2, flags)) {
@@ -459,7 +516,7 @@ void draw_about_window(App& app) {
   }
   ImGui::TextDisabled("Rendering backend: GLFW + OpenGL 3");
 
-  ImGui::SeparatorText("Project");
+  panel_detail::heading("Project");
   draw_copy_link(app, kRepoUrl, "Click to copy this URL to the clipboard.");
 
   ImGui::End();
@@ -475,13 +532,13 @@ void draw_shortcuts_window(App& app) {
     return;
   }
 
-  ImGui::SeparatorText("Files");
+  panel_detail::heading("Files");
   draw_binding_table("sc_file", kFileBindings, IM_ARRAYSIZE(kFileBindings));
-  ImGui::SeparatorText("Mouse and trackpad");
+  panel_detail::heading("Mouse and trackpad");
   draw_binding_table("sc_pointer", kPointerBindings, IM_ARRAYSIZE(kPointerBindings));
-  ImGui::SeparatorText("Graph");
+  panel_detail::heading("Graph");
   draw_binding_table("sc_nav", kNavBindings, IM_ARRAYSIZE(kNavBindings));
-  ImGui::SeparatorText("Overlays");
+  panel_detail::heading("Overlays");
   draw_binding_table("sc_overlay", kOverlayBindings,
                      IM_ARRAYSIZE(kOverlayBindings));
 

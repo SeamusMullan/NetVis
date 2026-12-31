@@ -27,9 +27,10 @@ inline constexpr float kNodeRowH = 16.0f;      // one line below it
 inline constexpr float kNodePadX = 8.0f;       // left and right of every line
 inline constexpr float kNodeBodyPadY = 4.0f;   // above the first and below the last row
 inline constexpr float kNodeRowGap = 6.0f;     // between a row's name and its value
+inline constexpr float kIoExtraPadX = 3.0f;    // more, for the round ends of an input or output
 
 inline constexpr float kArrowLen = 7.0f;       // edge arrowhead, tip to base
-inline constexpr float kEdgeLabelPx = 11.0f;   // tensor shapes on the edges
+inline constexpr float kEdgeLabelPx = 12.0f;   // tensor shapes on the edges
 
 /// Rows per node before the rest become one "+N more" row; bounds the box height.
 inline constexpr size_t kMaxNodeRows = 8;

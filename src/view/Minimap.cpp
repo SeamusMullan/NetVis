@@ -9,6 +9,7 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "engine/LayoutEngine.h"
 #include "view/App.h"
+#include "view/CanvasTheme.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -25,6 +26,7 @@ namespace {
 // about where the minimap is.
 struct MinimapGeom {
   ImVec2 map_min, map_max;  // screen-space rect of the panel
+  ImVec2 origin;            // where the layout's top-left corner is drawn, inside it
   float scale = 1.0f;       // world units -> minimap px
 };
 
@@ -56,7 +58,12 @@ bool compute_minimap_geom(App& app, MinimapGeom& g) {
   const float map_h = world_h * g.scale;
 
   g.map_max = ImVec2(win_min.x + win_sz.x - kPad, win_min.y + win_sz.y - kPad);
-  g.map_min = ImVec2(g.map_max.x - map_w, g.map_max.y - map_h);
+  // A margin inside the panel, and a least width: a deep model is a tall thin line, which
+  // without them reads as a scratch on the screen.
+  const float kInset = 8.0f, kMinW = 26.0f;
+  const float inner_w = std::max(map_w, kMinW);
+  g.map_min = ImVec2(g.map_max.x - inner_w - 2.0f * kInset, g.map_max.y - map_h - 2.0f * kInset);
+  g.origin = ImVec2(g.map_min.x + kInset + (inner_w - map_w) * 0.5f, g.map_min.y + kInset);
   return true;
 }
 
@@ -85,21 +92,18 @@ void draw_minimap(App& app) {
   const ImVec2 win_min = ImGui::GetWindowPos();
   const ImVec2 win_sz = ImGui::GetWindowSize();
 
-  const bool dark = vs.dark_theme;
-  ImU32 bg = dark ? IM_COL32(18, 20, 24, 220) : IM_COL32(240, 242, 246, 230);
-  ImU32 frame = dark ? IM_COL32(70, 76, 86, 255) : IM_COL32(150, 156, 168, 255);
-  ImU32 node_col = dark ? IM_COL32(120, 150, 200, 200)
-                        : IM_COL32(90, 120, 180, 200);
-  ImU32 view_col = IM_COL32(90, 170, 255, 255);
+  const CanvasTheme& theme = canvas_theme(vs.dark_theme);
+  const ImU32 node_col = theme.edge;
+  const ImU32 view_col = theme.accent;
+  const float rounding = 8.0f;
 
-  // Backing panel.
-  dl->AddRectFilled(map_min, map_max, bg, 4.0f);
-  dl->AddRect(map_min, map_max, frame, 4.0f, 0, 1.0f);
+  dl->AddRectFilled(map_min, map_max, theme.panel, rounding);
+  dl->AddRect(map_min, map_max, theme.border, rounding, 0, 1.0f);
 
   // world -> minimap transform.
   auto to_map = [&](float wx, float wy) -> ImVec2 {
-    return ImVec2(map_min.x + (wx - layout->bounds_min.x) * scale,
-                  map_min.y + (wy - layout->bounds_min.y) * scale);
+    return ImVec2(geom.origin.x + (wx - layout->bounds_min.x) * scale,
+                  geom.origin.y + (wy - layout->bounds_min.y) * scale);
   };
 
   // Draw every box as a tiny tinted rect. Cheap: minimap boxes are ~1px, and the
@@ -122,11 +126,13 @@ void draw_minimap(App& app) {
   ImVec2 r0 = to_map(vw_min.x, vw_min.y);
   ImVec2 r1 = to_map(vw_max.x, vw_max.y);
   // Clamp the viewport rect to the minimap panel so it never spills out.
-  r0.x = std::clamp(r0.x, map_min.x, map_max.x);
-  r0.y = std::clamp(r0.y, map_min.y, map_max.y);
-  r1.x = std::clamp(r1.x, map_min.x, map_max.x);
-  r1.y = std::clamp(r1.y, map_min.y, map_max.y);
-  dl->AddRect(r0, r1, view_col, 2.0f, 0, 2.0f);
+  const float edge = 3.0f;
+  r0.x = std::clamp(r0.x, map_min.x + edge, map_max.x - edge);
+  r0.y = std::clamp(r0.y, map_min.y + edge, map_max.y - edge);
+  r1.x = std::clamp(r1.x, map_min.x + edge, map_max.x - edge);
+  r1.y = std::clamp(r1.y, map_min.y + edge, map_max.y - edge);
+  dl->AddRectFilled(r0, r1, (view_col & 0x00FFFFFFu) | (40u << 24), 3.0f);
+  dl->AddRect(r0, r1, view_col, 3.0f, 0, 1.5f);
 
   // --- Drag-to-pan -----------------------------------------------------------
   // Hit-test the minimap panel manually (no widget) and, on drag, recenter the
@@ -145,8 +151,8 @@ void draw_minimap(App& app) {
       (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
        (press_in_map && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)))) {
     // Map click position back to world coordinates.
-    float wx = layout->bounds_min.x + (m.x - map_min.x) / scale;
-    float wy = layout->bounds_min.y + (m.y - map_min.y) / scale;
+    float wx = layout->bounds_min.x + (m.x - geom.origin.x) / scale;
+    float wy = layout->bounds_min.y + (m.y - geom.origin.y) / scale;
     // Center the canvas on (wx,wy): pan = view_center - world*zoom.
     Camera& mut = vs.cam;
     mut.pan.x = win_sz.x * 0.5f - wx * mut.zoom;

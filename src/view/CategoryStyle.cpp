@@ -44,26 +44,33 @@ struct Rgb {
   uint8_t r, g, b;
 };
 
-// --- Legacy palette (pre-#104) ----------------------------------------------
-// Copied VERBATIM from App::category_color, including the comments that explain
-// the index alignment, because requirement 1 of #104 is that the default view
-// does not change by a single byte. Any drift here is a regression, not a
-// refresh — the accessible palette is where new colour decisions belong.
-//
-// Dark-first palette: distinct, moderately saturated hues so adjacent node
-// categories read apart at a glance. Indexed by OpCategory order.
-constexpr Rgb kLegacy[] = {
-    {/*Conv*/ 79, 143, 247},       {/*MatMul*/ 138, 110, 246},
-    {/*Activation*/ 76, 201, 176}, {/*Norm*/ 232, 168, 56},
-    {/*Pool*/ 90, 179, 90},        {/*Elementwise*/ 224, 108, 118},
-    {/*Shape*/ 120, 130, 148},     {/*Reduce*/ 210, 120, 200},
-    {/*Tensor*/ 150, 160, 90},     {/*ControlFlow*/ 200, 90, 130},
-    {/*IO*/ 96, 172, 214},
-    // v0.4.0 categories — MUST stay index-aligned with the OpCategory enum,
-    // inserted before Other (see OpCategory.h). Distinct hues from the above.
-    {/*Attention*/ 216, 100, 208}, {/*Recurrent*/ 96, 190, 150},
-    {/*Quantize*/ 214, 178, 72},
-    {/*Other*/ 128, 128, 136},
+// --- Default palette ----------------------------------------------------------
+// One hue per category, deep enough that the header's white text clears WCAG AA on
+// every row (tests/test_category_style.cpp checks it). The hues are those of the first
+// palette, which was lighter: half its headers needed black text and half white, and the
+// boxes were louder than what they said. Indexed by OpCategory order.
+constexpr Rgb kDefaultDark[] = {
+    {/*Conv*/ 52, 104, 206},       {/*MatMul*/ 116, 84, 208},
+    {/*Activation*/ 16, 124, 108}, {/*Norm*/ 154, 98, 18},
+    {/*Pool*/ 56, 124, 58},        {/*Elementwise*/ 186, 66, 80},
+    {/*Shape*/ 88, 99, 120},       {/*Reduce*/ 146, 80, 138},
+    {/*Tensor*/ 104, 112, 46},     {/*ControlFlow*/ 172, 58, 106},
+    {/*IO*/ 40, 114, 154},
+    // MUST stay index-aligned with the OpCategory enum, inserted before Other.
+    {/*Attention*/ 168, 58, 170},  {/*Recurrent*/ 42, 120, 84},
+    {/*Quantize*/ 136, 108, 20},
+    {/*Other*/ 100, 101, 111},
+};
+constexpr Rgb kDefaultLight[] = {
+    {/*Conv*/ 44, 94, 196},        {/*MatMul*/ 104, 74, 196},
+    {/*Activation*/ 12, 114, 99},  {/*Norm*/ 144, 90, 12},
+    {/*Pool*/ 46, 114, 50},        {/*Elementwise*/ 176, 56, 72},
+    {/*Shape*/ 80, 91, 112},       {/*Reduce*/ 136, 70, 128},
+    {/*Tensor*/ 94, 102, 38},      {/*ControlFlow*/ 160, 48, 96},
+    {/*IO*/ 32, 104, 144},
+    {/*Attention*/ 156, 48, 158},  {/*Recurrent*/ 34, 110, 75},
+    {/*Quantize*/ 126, 98, 14},
+    {/*Other*/ 90, 91, 101},
 };
 
 // --- Accessible palette ------------------------------------------------------
@@ -97,7 +104,7 @@ constexpr Rgb kAccessibleDark[] = {
 };
 
 // Explicit light values — NOT the dark ones scaled (requirement 4 of #104).
-// Scaling every channel by a constant is what the legacy palette does, and it is
+// Scaling every channel by a constant is what the first palette did, and it is
 // wrong here for two separate reasons: it drops the whole set's luminance
 // together, so a colour that was readable on dark is merely dimmer rather than
 // darker-against-light; and Okabe-Ito separates same-family pairs (Blue vs Sky)
@@ -119,7 +126,7 @@ struct Accessible {
   CategoryPattern pattern;
 };
 
-// Index-aligned with OpCategory, exactly like kLegacy.
+// Index-aligned with OpCategory, exactly like kDefaultDark.
 //
 // The eight SOLID rows are the eight distinct hues; every other row reuses one
 // of them and is told apart by its border pattern. Hue reuse is deliberate and
@@ -167,7 +174,7 @@ constexpr Accessible kAccessible[] = {
     {/*Other*/ Hue::Grey, CategoryPattern::Solid},
 };
 
-constexpr size_t kCategoryCount = sizeof(kLegacy) / sizeof(kLegacy[0]);
+constexpr size_t kCategoryCount = sizeof(kDefaultDark) / sizeof(kDefaultDark[0]);
 constexpr size_t kHueCount = static_cast<size_t>(Hue::Count);
 
 // Every table is indexed by the raw enum value, so a category added to
@@ -176,6 +183,8 @@ constexpr size_t kHueCount = static_cast<size_t>(Hue::Count);
 // compile time instead — the same reason OpCategory.h insists Other stays last.
 static_assert(kCategoryCount == sizeof(kAccessible) / sizeof(kAccessible[0]),
               "accessible palette must have one row per OpCategory");
+static_assert(kCategoryCount == sizeof(kDefaultLight) / sizeof(kDefaultLight[0]),
+              "both themes must have one row per OpCategory");
 static_assert(kCategoryCount == static_cast<size_t>(OpCategory::Other) + 1,
               "palette tables must cover every OpCategory enumerator");
 static_assert(kHueCount == sizeof(kAccessibleDark) / sizeof(kAccessibleDark[0]),
@@ -239,15 +248,7 @@ CategoryStyle category_style(OpCategory c, bool dark, bool accessible) {
     return out;
   }
 
-  Rgb p = kLegacy[idx];
-  if (!dark) {
-    // On a light theme, darken the hue so text/edges keep contrast. Kept as the
-    // original float multiply-and-truncate so every legacy colour round-trips
-    // bit-identically; a "cleaner" rounding would shift half the palette by one.
-    p.r = static_cast<uint8_t>(p.r * 0.72f);
-    p.g = static_cast<uint8_t>(p.g * 0.72f);
-    p.b = static_cast<uint8_t>(p.b * 0.72f);
-  }
+  const Rgb p = (dark ? kDefaultDark : kDefaultLight)[idx];
   out.color = pack_rgba(p.r, p.g, p.b, 255);
   out.pattern = CategoryPattern::Solid;  // default view gains no new cue.
   return out;

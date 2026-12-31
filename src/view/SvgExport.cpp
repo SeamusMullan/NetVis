@@ -19,9 +19,11 @@
 #include "engine/LayoutEngine.h"
 #include "engine/NodeContent.h"
 #include "engine/OpCategory.h"
+#include "engine/TextMetrics.h"
 #include "engine/plugin/Registry.h"
 #include "ir/IR.h"
 #include "view/App.h"
+#include "view/CanvasTheme.h"
 #include "view/TextContrast.h"
 
 namespace netvis {
@@ -88,14 +90,17 @@ void App::export_view_svg(const std::string& path) {
   std::snprintf(buf, sizeof(buf), "%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\"",
                 minx, miny, w, h);
   svg += buf;
-  svg += dark ? " fill=\"#1e2228\"/>\n" : " fill=\"#f4f6f9\"/>\n";
+  const CanvasTheme& theme = canvas_theme(dark);
+  const std::string canvas_col = hex_color(theme.canvas);
+  svg += " fill=\"" + canvas_col + "\"/>\n";
 
-  const char* edge_col = dark ? "#96a0af" : "#5a6478";
+  const std::string edge = hex_color(theme.edge);
+  const char* edge_col = edge.c_str();
   // Edges as cubic bezier paths (matches the default on-screen routing).
   for (const EdgeCurve& e : layout->edges) {
     std::snprintf(buf, sizeof(buf),
                   "<path d=\"M %.1f %.1f C %.1f %.1f %.1f %.1f %.1f %.1f\" "
-                  "fill=\"none\" stroke=\"%s\" stroke-width=\"1.5\"/>\n",
+                  "fill=\"none\" stroke=\"%s\" stroke-width=\"1.25\"/>\n",
                   e.p0.x, e.p0.y, e.p1.x, e.p1.y, e.p2.x, e.p2.y, e.p3.x, e.p3.y,
                   edge_col);
     svg += buf;
@@ -116,26 +121,25 @@ void App::export_view_svg(const std::string& path) {
   }
 
   // Node boxes: body rect + colored header strip + op label.
-  const char* body_fill = dark ? "#22262c" : "#f4f6f9";
-  const char* border = dark ? "#14161a" : "#788090";
-  const char* text_col = dark ? "#ebeef2" : "#181c24";
-  const char* muted_col = dark ? "#96a0af" : "#5a6478";
+  const std::string body_hex = hex_color(theme.body), text_hex = hex_color(theme.text),
+                    muted_hex = hex_color(theme.text_muted);
+  const char* body_fill = body_hex.c_str();
+  const char* text_col = text_hex.c_str();
+  const char* muted_col = muted_hex.c_str();
+  // The canvas's border is translucent; not every SVG viewer handles that in a colour.
+  const std::string border_hex = hex_color(composite_over(theme.border, theme.body));
+  const char* border = border_hex.c_str();
 
-  // The boxes were measured with the app's fonts, but a viewer may fall back to a wider
-  // one. So the text is a little smaller than on the canvas, and every line states its
-  // width: browsers fit the line to that, while librsvg ignores it and needs the room.
-  constexpr float kTitlePx = kNodeTitlePx - 2.0f, kRowPx = kNodeRowPx - 2.0f;
-  auto width = [](ImFont* f, float px, std::string_view t) {
-    return f == nullptr || t.empty()
-               ? 0.0f
-               : f->CalcTextSizeA(px, FLT_MAX, 0.0f, t.data(), t.data() + t.size()).x;
-  };
-  constexpr const char* kFamily = "system-ui, Segoe UI, DejaVu Sans, sans-serif";
+  // Every line states its width: a viewer without the app's font falls back to another,
+  // and browsers then fit the line into the box that was measured for it.
+  auto width = [](FontWeight f, float px, std::string_view t) { return text_width(f, px, t); };
+  constexpr FontWeight small = FontWeight::Regular;
+  constexpr const char* kFamily = "Inter, system-ui, Segoe UI, DejaVu Sans, sans-serif";
   auto text = [&](float x, float y, float px, float fit, const char* col, std::string_view t,
                   const char* extra = "") {
     if (t.empty()) return;
     svg += "<text x=\"";
-    std::snprintf(buf, sizeof(buf), "%.1f\" y=\"%.1f\" font-size=\"%.0f\" fill=\"%s\"", x, y, px,
+    std::snprintf(buf, sizeof(buf), "%.1f\" y=\"%.1f\" font-size=\"%.1f\" fill=\"%s\"", x, y, px * kEmPerLine,
                   col);
     svg += buf;
     if (fit > 0.0f) {
@@ -156,14 +160,14 @@ void App::export_view_svg(const std::string& path) {
     const auto& values = model->graphs[gi].values;
     std::unordered_set<uint64_t> taken;
     std::string halo = " stroke=\"";
-    halo += dark ? "#1e2228" : "#f4f6f9";
+    halo += canvas_col;
     halo += "\" stroke-width=\"4\" paint-order=\"stroke\"";
     for (const EdgeCurve& e : layout->edges) {
       if ((e.piece & kEdgeLabel) == 0 || e.value_index >= values.size()) continue;
       char label[48];
       const std::string_view t = edge_label(values[e.value_index], label);
       if (t.empty()) continue;
-      const float tw = width(fonts().small, kEdgeLabelPx, t);
+      const float tw = width(small, kEdgeLabelPx, t);
       const float cx = (e.p0.x + 3.0f * (e.p1.x + e.p2.x) + e.p3.x) / 8.0f;
       const float cy = (e.p0.y + 3.0f * (e.p1.y + e.p2.y) + e.p3.y) / 8.0f;
       constexpr float kCell = 14.0f;
@@ -220,12 +224,14 @@ void App::export_view_svg(const std::string& path) {
     else if (st.pattern == CategoryPattern::Dashed)
       dash = " stroke-dasharray=\"6 4\"";
     const float hdr_h = std::min(kNodeHeaderH, b.size.y);
+    const bool io_box = b.display_id < disp.size() && disp[b.display_id].is_io();
+    const float rx = io_box ? hdr_h * 0.5f : 6.0f;
 
     // Body.
     std::snprintf(buf, sizeof(buf),
                   "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" "
-                  "rx=\"4\" fill=\"%s\" stroke=\"%s\" stroke-width=\"1\"%s/>\n",
-                  b.pos.x, b.pos.y, b.size.x, b.size.y, body_fill, border, dash);
+                  "rx=\"%.0f\" fill=\"%s\" stroke=\"%s\" stroke-width=\"1\"%s/>\n",
+                  b.pos.x, b.pos.y, b.size.x, b.size.y, rx, body_fill, border, dash);
     svg += buf;
     if (st.pattern == CategoryPattern::DoubleLine) {
       std::snprintf(buf, sizeof(buf),
@@ -235,31 +241,39 @@ void App::export_view_svg(const std::string& path) {
                     b.size.y - 4.0f, border);
       svg += buf;
     }
-    // Header strip.
-    std::snprintf(buf, sizeof(buf),
-                  "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" "
-                  "rx=\"4\" fill=\"%s\"/>\n",
-                  b.pos.x, b.pos.y, b.size.x, hdr_h, header.c_str());
+    // Header strip. Only its top corners are round when there are rows below it.
+    if (b.size.y > hdr_h + 1.0f) {
+      std::snprintf(buf, sizeof(buf),
+                    "<path d=\"M %.1f %.1f v %.1f a %.0f %.0f 0 0 1 %.0f -%.0f h %.1f "
+                    "a %.0f %.0f 0 0 1 %.0f %.0f v %.1f Z\" fill=\"%s\"/>\n",
+                    b.pos.x, b.pos.y + hdr_h, rx - hdr_h, rx, rx, rx, rx, b.size.x - 2.0f * rx,
+                    rx, rx, rx, rx, hdr_h - rx, header.c_str());
+    } else {
+      std::snprintf(buf, sizeof(buf),
+                    "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" "
+                    "rx=\"%.0f\" fill=\"%s\"/>\n",
+                    b.pos.x, b.pos.y, b.size.x, hdr_h, rx, header.c_str());
+    }
     svg += buf;
     // Op type in the header, in the colour the canvas would pick for that fill, then
     // the same lines the canvas draws below it.
     const NodeContent c = content.build(b.display_id < disp.size() ? disp[b.display_id]
                                                                    : DisplayNode{});
-    const float left = b.pos.x + kNodePadX;
+    const float left = b.pos.x + kNodePadX + (io_box ? kIoExtraPadX : 0.0f);
     const std::string title_col = hex_color(readable_label_color(st.color, st.color));
-    text(left, b.pos.y + kNodeHeaderH * 0.5f + 5.0f, kTitlePx,
-         width(fonts().bold, kTitlePx, c.title), title_col.c_str(), c.title);
-    ImFont* small = fonts().small;
+    text(left, b.pos.y + kNodeHeaderH * 0.5f + 5.0f, kNodeTitlePx,
+         width(FontWeight::SemiBold, kNodeTitlePx, c.title), title_col.c_str(), c.title,
+         " font-weight=\"600\"");
     float y = b.pos.y + kNodeHeaderH + kNodeBodyPadY + kNodeRowPx;
     if (!c.subtitle.empty()) {
-      text(left, y, kRowPx, width(small, kRowPx, c.subtitle), muted_col, c.subtitle);
+      text(left, y, kNodeRowPx, width(small, kNodeRowPx, c.subtitle), muted_col, c.subtitle);
       y += kNodeRowH;
     }
     for (const NodeRow& r : c.rows) {
       const float name_w = width(small, kNodeRowPx, r.name);
-      text(left, y, kRowPx, width(small, kRowPx, r.name), text_col, r.name);
-      text(left + (name_w > 0.0f ? name_w + kNodeRowGap : 0.0f), y, kRowPx,
-           width(small, kRowPx, r.value), muted_col, r.value);
+      text(left, y, kNodeRowPx, width(small, kNodeRowPx, r.name), text_col, r.name);
+      text(left + (name_w > 0.0f ? name_w + kNodeRowGap : 0.0f), y, kNodeRowPx,
+           width(small, kNodeRowPx, r.value), muted_col, r.value);
       y += kNodeRowH;
     }
   }

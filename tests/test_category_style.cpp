@@ -43,6 +43,7 @@
 
 #include "engine/OpCategory.h"
 #include "view/CategoryStyle.h"
+#include "view/TextContrast.h"
 
 using namespace netvis;
 
@@ -131,35 +132,26 @@ TEST_CASE("accessible mode: the pattern cue does not change with the theme") {
           category_style(c, false, true).pattern);
 }
 
-// --- Requirement 1: the default view must not change -------------------------
-TEST_CASE("default mode reproduces the pre-#104 colours exactly") {
-  // Packed literals, not IM_COL32(r,g,b,255) round-trips: spelling the expected
-  // value the same way the implementation does would pass even if the palette
-  // table were rewritten. These are the bytes App::category_color emitted at
-  // HEAD, in ImGui's default RGBA packing (R at bit 0 .. A at bit 24).
-  CHECK(category_style(OpCategory::Conv, true, false).color == 0xFFF78F4Fu);
-  CHECK(category_style(OpCategory::MatMul, true, false).color == 0xFFF66E8Au);
-  CHECK(category_style(OpCategory::Attention, true, false).color ==
-        0xFFD064D8u);
-  CHECK(category_style(OpCategory::Other, true, false).color == 0xFF888080u);
-
-  // Light = the legacy 0.72 truncating scale, byte for byte.
-  //   Conv (79,143,247) * 0.72 -> (56,102,177)
-  CHECK(category_style(OpCategory::Conv, false, false).color == 0xFFB16638u);
-  CHECK(category_style(OpCategory::Other, false, false).color == 0xFF615C5Cu);
-
-  // And every category, both themes, follows the same rule — a spot check on
-  // four rows would not catch a single transposed row further down the table.
+// --- The default palette ------------------------------------------------------
+TEST_CASE("default mode: every header takes white text") {
+  // A mix of black and white titles is what made the first palette look patchy.
   for (OpCategory c : all_categories()) {
     INFO("category=" << category_name(c));
-    CHECK(category_style(c, false, false).color ==
-          scaled_by_072(category_style(c, true, false).color));
+    for (const bool dark : {true, false})
+      CHECK(contrast_ratio(0xFFFFFFFFu, category_style(c, dark, false).color) >= 4.5);
   }
 }
 
+TEST_CASE("default mode: no two categories share a colour") {
+  for (const bool dark : {true, false})
+    for (OpCategory a : all_categories())
+      for (OpCategory b : all_categories())
+        if (a != b)
+          CHECK(category_style(a, dark, false).color != category_style(b, dark, false).color);
+}
+
 TEST_CASE("default mode never emits a pattern cue") {
-  // Opt-in means opt-in: a user who never enables accessible mode must see the
-  // exact borders they saw before #104.
+  // Opt-in means opt-in: the borders change only for a user who asks for it.
   for (OpCategory c : all_categories()) {
     INFO("category=" << category_name(c));
     CHECK(category_style(c, true, false).pattern == CategoryPattern::Solid);

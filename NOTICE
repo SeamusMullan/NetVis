@@ -1,2 +1,6 @@
 NetVis
 Copyright (c) 2026 Seamus Mullan
+
+This product includes the Inter font (compiled into the application, in a reduced form),
+Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter),
+under the SIL Open Font License 1.1. See assets/fonts/Inter-LICENSE.txt.

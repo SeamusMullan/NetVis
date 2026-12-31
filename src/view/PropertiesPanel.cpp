@@ -143,7 +143,12 @@ void draw_value_row(App& app, const ir::Model& model, const ir::Graph& g, uint32
   }
   if (has_source) {
     ImGui::SameLine(right - arrow_w);
-    if (ImGui::ArrowButton("go", ImGuiDir_Right)) {
+    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    const bool go = ImGui::ArrowButton("go", ImGuiDir_Right);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (go) {
       app.view().selected_value = static_cast<int32_t>(value_idx);
       nav_jump_to_value_producer(app, value_idx);
     }
@@ -319,7 +324,7 @@ void draw_attributes(App& app, const ir::Model& model, const ir::Graph& g,
 
 // The MODEL ROOT view shown when nothing is selected (spec §8.2).
 void draw_model_root(App& app, const ir::Model& model) {
-  ImGui::SeparatorText("Model");
+  panel_detail::heading("Model");
   kv("format", model.str(model.format_name));
   kv("producer", model.str(model.producer));
   kv("version", model.str(model.version_info));
@@ -332,7 +337,7 @@ void draw_model_root(App& app, const ir::Model& model) {
     size_t first = display.size();
     while (first > 0 && display[first - 1].is_io()) --first;
     for (const bool output : {false, true}) {
-      ImGui::SeparatorText(output ? "Outputs" : "Inputs");
+      panel_detail::heading(output ? "Outputs" : "Inputs");
       int n = 0;
       for (size_t i = first; i < display.size(); ++i) {
         if (display[i].io_output != output) continue;
@@ -367,7 +372,7 @@ void draw_model_root(App& app, const ir::Model& model) {
     }
     const std::vector<gguf::GgufSummaryGroup>& groups = gg_groups;
     if (!groups.empty()) {
-      ImGui::SeparatorText("GGUF");
+      panel_detail::heading("GGUF");
       const ImGuiTableFlags gflags =
           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg;
       for (const gguf::GgufSummaryGroup& grp : groups) {
@@ -395,7 +400,7 @@ void draw_model_root(App& app, const ir::Model& model) {
 
   // Metadata table (opset / ir version etc. live here per parser convention).
   if (!model.metadata.empty()) {
-    ImGui::SeparatorText("Metadata");
+    panel_detail::heading("Metadata");
     const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg;
     if (ImGui::BeginTable("meta", 2, flags)) {
       ImGui::TableSetupColumn("key", ImGuiTableColumnFlags_WidthFixed, 160.0f);
@@ -413,7 +418,7 @@ void draw_model_root(App& app, const ir::Model& model) {
   }
 
   // Cheap graph stats: no payload reads — elem_count() is shape arithmetic only.
-  ImGui::SeparatorText("Graph stats");
+  panel_detail::heading("Graph stats");
   uint64_t node_count = 0, edge_count = 0;
   int64_t total_params = 0;
   for (const ir::Graph& g : model.graphs) {
@@ -424,19 +429,10 @@ void draw_model_root(App& app, const ir::Model& model) {
   // has_graph == false models keep their tensors flat (spec §8.6).
   for (const ir::TensorRef& t : model.flat_tensors) total_params += t.elem_count();
 
-  // #152: label and value are submitted as two items so the copy-box wraps the
-  // number ALONE — pasting "nodes:   12,345" into a spreadsheet helps nobody.
-  // SameLine(0,0) adds no spacing, so the column alignment baked into the
-  // trailing spaces of each label is exactly what it was.
-  auto stat = [](const char* id, const char* label, std::string_view val) {
-    ImGui::TextUnformatted(label);
-    ImGui::SameLine(0.0f, 0.0f);
-    copyable_text(id, val);
-  };
-  stat("graphs", "graphs:  ", std::to_string(model.graphs.size()));
-  stat("nodes", "nodes:   ", grouped_count(static_cast<int64_t>(node_count)));
-  stat("edges", "edges:   ", grouped_count(static_cast<int64_t>(edge_count)));
-  stat("params", "params:  ", grouped_count(total_params));
+  kv("graphs", std::to_string(model.graphs.size()));
+  kv("nodes", grouped_count(static_cast<int64_t>(node_count)));
+  kv("edges", grouped_count(static_cast<int64_t>(edge_count)));
+  kv("params", grouped_count(total_params));
   if (model.unlocated_weights > 0)
     ImGui::TextDisabled("(lower bound: %llu packed value(s) not located)",
                         static_cast<unsigned long long>(model.unlocated_weights));
@@ -481,7 +477,7 @@ void draw_properties_panel(App& app) {
       return;
     }
     const CollapseGroup& grp = groups[dn.group_index];
-    ImGui::SeparatorText("Collapsed group");
+    panel_detail::heading("Collapsed group");
     ImGui::TextUnformatted("label:    ");
     ImGui::SameLine(0.0f, 0.0f);
     copyable_text("grplabel",
@@ -504,7 +500,7 @@ void draw_properties_panel(App& app) {
       dn.io_value < model->graphs[session.current_graph()].values.size()) {
     const ir::ValueInfo& v = model->graphs[session.current_graph()].values[dn.io_value];
     const std::string_view name = model->str(v.name);
-    ImGui::SeparatorText(dn.io_output ? "Output" : "Input");
+    panel_detail::heading(dn.io_output ? "Output" : "Input");
     kv("name", name);
     kv("type", ir::dtype_name(v.dtype));
     kv("shape", v.shape.empty() ? std::string("unknown") : dims_string(v.shape));
@@ -526,7 +522,7 @@ void draw_properties_panel(App& app) {
   std::string_view name = model->str(node.name);
   OpCategory cat = plugin::resolve_category(*model, g, node);  // v0.6.0 #8
 
-  ImGui::SeparatorText("Node");
+  panel_detail::heading("Node");
   kv("type", op.empty() ? std::string_view("?") : op);
   kv("name", name.empty() ? std::string_view("(unnamed)") : name);
   kv("category", category_name(cat));
@@ -538,11 +534,11 @@ void draw_properties_panel(App& app) {
   }
 
   if (node.attributes.count > 0) {
-    ImGui::SeparatorText("Attributes");
+    panel_detail::heading("Attributes");
     draw_attributes(app, *model, g, node);
   }
 
-  ImGui::SeparatorText("Inputs");
+  panel_detail::heading("Inputs");
   const std::vector<int32_t>& weights = weights_of_node(app, *model, g, dn.ir_node);
   for (uint32_t s = 0; s < node.inputs.count; ++s) {
     std::string role(input_slot_name(*model, node, s));
@@ -552,7 +548,7 @@ void draw_properties_panel(App& app) {
   }
   if (node.inputs.count == 0) ImGui::TextDisabled("(none)");
 
-  ImGui::SeparatorText("Outputs");
+  panel_detail::heading("Outputs");
   // Offset ids, so that input and output rows never share one.
   for (uint32_t s = 0; s < node.outputs.count; ++s)
     draw_value_row(app, *model, g, resolve_edge_value(g, node.outputs, s), std::to_string(s), -1,

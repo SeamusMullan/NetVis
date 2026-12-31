@@ -34,6 +34,15 @@ namespace netvis {
 /// Module-private helpers used by the view panels.
 namespace panel_detail {
 
+/// ImGui::Begin for a main view (graph, tensors, welcome): square corners, and no tab while
+/// it has its dock place to itself, since the model tabs already name it.
+bool begin_main_view(const char* name, ImGuiWindowFlags flags = 0);
+
+/// A section heading: semibold, then a hairline to the panel's edge.
+void heading(const char* text);
+/// The font heading() uses; set once when the fonts are loaded.
+void set_heading_font(ImFont* font);
+
 /// Shapes in the IR are SmallVec<int64_t, 6> (spec §3.2).
 using Shape = SmallVec<int64_t, 6>;
 

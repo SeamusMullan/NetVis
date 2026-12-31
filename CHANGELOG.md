@@ -31,6 +31,17 @@ This file starts at the relicensing; earlier history is in the git tags and GitH
 - **One notice for existing users** says what changed in the graph and how to get node
   names back. A fresh install does not see it.
 - **Light theme:** the tabs of an unfocused panel had dark text on dark blue.
+- **A cleaner look, dark and light.** NetVis now carries its own font (Inter), so it reads
+  the same on every OS and titles are really bold. Node headers are deeper versions of the
+  same hues, always with white text; model inputs and outputs are pills; boxes have a soft
+  shadow and edges are thinner and smoother. Panels are flat, with fewer tab bars and
+  lines, and the canvas runs to the edges of its panel. The welcome screen, the minimap and
+  the SVG export match. The accessible palette is unchanged.
+- **Notices are visible.** The messages at the bottom right were drawn behind the docked
+  panels, and in the light theme they were white on white.
+- **Fixed: text was measured on a worker thread through ImGui's font atlas**, which the main
+  thread changes while it draws. The layout now uses a constant table of character widths,
+  so it is safe, and boxes have the same size on every OS.
 - **Docs: comment policy replaces the generated doc pass.** A doc-comment sweep
   had added 10,359 Doxygen lines to a tree that already documented itself in
   plain `//` prose: 2,403 `@param` lines, a `@brief` on every block, and a second

@@ -48,8 +48,9 @@ namespace {
 //       now follow the node's content instead of a fixed two-line height.
 //   v8: a long edge is several EdgeCurve pieces (new `piece` field), and graph inputs
 //       and outputs have boxes.
+//   v10: boxes are measured with the built-in font (9 was never released).
 constexpr uint32_t kMagic = 0x4C56454Eu;  // "NEVL" little-endian
-constexpr uint32_t kVersion = 8;
+constexpr uint32_t kVersion = 10;
 
 // On-disk header. POD, written/read verbatim. All fields little-endian on the
 // platforms we target (x86-64 / arm64); the cache is machine-local so we do not

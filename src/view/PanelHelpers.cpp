@@ -10,6 +10,33 @@
 namespace netvis {
 namespace panel_detail {
 
+bool begin_main_view(const char* name, ImGuiWindowFlags flags) {
+  if ((flags & ImGuiWindowFlags_NoDocking) == 0) {
+    ImGuiWindowClass cls;
+    cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_AutoHideTabBar;
+    ImGui::SetNextWindowClass(&cls);
+  }
+  // ImGui marks a hidden tab bar with a corner triangle in the button colour. It still
+  // undocks the panel, but shows only under the pointer.
+  ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(0, 0, 0, 0));  // used while focused
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+  const bool open = ImGui::Begin(name, nullptr, flags);
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor(2);
+  return open;
+}
+
+static ImFont* heading_font = nullptr;
+void set_heading_font(ImFont* font) { heading_font = font; }
+
+void heading(const char* text) {
+  ImGui::PushFont(heading_font, 0.0f);  // 0: keep the current size
+  ImGui::SeparatorText(text);
+  ImGui::PopFont();
+}
+
+
 bool icontains(std::string_view hay, std::string_view needle) {
   if (needle.empty()) return true;
   if (needle.size() > hay.size()) return false;

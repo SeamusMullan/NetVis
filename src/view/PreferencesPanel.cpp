@@ -25,6 +25,7 @@
 // instantiated in this TU and each deleter needs its complete type.
 #include "engine/CostModel.h"
 #include "view/App.h"
+#include "view/PanelHelpers.h"
 #include "view/CostPanel.h"   // rgba8_to_imu32 (the gradient preview strip)
 #include "view/GraphNav.h"
 #include "view/ViewHistory.h"
@@ -115,7 +116,7 @@ void draw_preferences_panel(App& app) {
   bool dirty = false;
 
   // --- Appearance -----------------------------------------------------------
-  ImGui::SeparatorText("Appearance");
+  panel_detail::heading("Appearance");
   // Routed through set_theme rather than assigning dark_theme directly: the
   // colours only change when apply_theme() re-runs, so a raw assignment would
   // persist a preference this window appears not to have applied.
@@ -125,7 +126,7 @@ void draw_preferences_panel(App& app) {
   if (reset_button("Reset appearance")) app.set_theme(def.dark_theme);
 
   // --- Graph ----------------------------------------------------------------
-  ImGui::SeparatorText("Graph");
+  panel_detail::heading("Graph");
   if (ImGui::Checkbox("Minimap", &vs.show_minimap)) dirty = true;
   if (ImGui::Checkbox("Layer bands (depth ruler)", &vs.show_layer_bands))
     dirty = true;
@@ -173,7 +174,7 @@ void draw_preferences_panel(App& app) {
   }
 
   // --- Analyzer -------------------------------------------------------------
-  ImGui::SeparatorText("Analyzer");
+  panel_detail::heading("Analyzer");
   if (ImGui::Checkbox("Cost heatmap overlay", &vs.cost_heatmap)) dirty = true;
 
   ImGui::SetNextItemWidth(160.0f);
@@ -280,7 +281,7 @@ void draw_preferences_panel(App& app) {
   }
 
   // --- Accessibility --------------------------------------------------------
-  ImGui::SeparatorText("Accessibility");
+  panel_detail::heading("Accessibility");
   if (ImGui::Checkbox("Accessible op-category palette", &vs.accessible_palette))
     dirty = true;
   if (ImGui::IsItemHovered())
@@ -314,7 +315,7 @@ void draw_preferences_panel(App& app) {
   }
 
   // --- Session --------------------------------------------------------------
-  ImGui::SeparatorText("Session");
+  panel_detail::heading("Session");
   if (ImGui::Checkbox("Reopen last session's tabs on launch",
                       &vs.restore_session))
     dirty = true;
@@ -328,7 +329,7 @@ void draw_preferences_panel(App& app) {
   }
 
   // --- Plugins --------------------------------------------------------------
-  ImGui::SeparatorText("Plugins");
+  panel_detail::heading("Plugins");
   ImGui::TextWrapped(
       "Per-plugin enablement lives in the Plugins panel, which shows each "
       "plugin's trust tier, what it registers, and why it was rejected.");

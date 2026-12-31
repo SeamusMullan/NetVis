@@ -18,8 +18,7 @@
 // dashed one, so the encoding degrades to something that still works rather than
 // to something that merely looks like it does.
 //
-// The default palette is unchanged: this is opt-in, and the existing colours are
-// tuned for the dark theme. Enabling accessible mode swaps both the colours and
+// Accessible mode is opt-in. Enabling accessible mode swaps both the colours and
 // the border cue together — they are one encoding, not two independent toggles.
 #pragma once
 
@@ -47,8 +46,8 @@ struct CategoryStyle {
 
 /// Style for `c`. `dark` picks the theme variant; the accessible palette carries its
 /// own light values rather than scaling, since scaling does not preserve the contrast
-/// that made it safe. `accessible` false reproduces the pre-#104 colours exactly and
-/// always returns Solid.
+/// that made it safe. `accessible` false gives the default palette and always
+/// returns Solid.
 CategoryStyle category_style(OpCategory c, bool dark, bool accessible);
 
 /// Short name for the legend, which must show the cue as well as the swatch or the
